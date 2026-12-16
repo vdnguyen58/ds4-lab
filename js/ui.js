@@ -100,7 +100,7 @@ export function showSessions(list, { current, shown, on }) {
     const live = s.id === current, state = live ? 'collecting now' : s.endedAt ? '' : 'interrupted, data kept';
     const button = (name, text, act) => { const b = el('button', { textContent: text }); b.dataset.testid = `${name}-${s.id}`; b.onclick = () => act(b); return b; };
     const li = el('li', { className: s.id === shown ? 'shown' : '' },
-      el('div', { className: 'name' }, `${s.id}. ${s.label || 'unlabelled'}`, el('small', { textContent: [new Date(s.startedAt).toLocaleString(), s.device ? `DS4 ${s.device.model}` : '', `${Math.round(s.n / 250)} s`, state].filter(Boolean).join(', ') })),
+      el('div', { className: 'name' }, `${s.id}. ${s.label || 'unlabelled'}`, el('small', { textContent: [new Date(s.startedAt).toLocaleString(), s.device ? `DS4 ${s.device.model}${s.device.board ? ` ${s.device.board}` : ''}` : '', `${Math.round(s.n / 250)} s`, state].filter(Boolean).join(', ') })),
       button('show', 'Show report', () => on.show(s.id)), button('csv', 'Save CSV', () => on.save(s.id, 'csv')), button('json', 'Save JSON', () => on.save(s.id, 'json')));
     li.dataset.testid = `session-${s.id}`;
     // Two clicks instead of a dialog: a dialog would block the agent's browser.

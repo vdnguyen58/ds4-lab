@@ -4,6 +4,23 @@
 export const SONY = 0x054c;
 export const MODELS = { 0x05c4: 'V1', 0x09cc: 'V2' };
 
+// Board model from feature report 0xA3 (read only), as decoded by dualshock-tools (MIT, (c) 2024 the_al).
+// d starts with the report id. Clones give a short report.
+export const BOARD_REPORT = 0xa3;
+export function boardModel(d) {
+  if (d.byteLength < 49 || d.getUint8(0) !== BOARD_REPORT) return 'clone or unknown board';
+  const hw = d.getUint16(0x23, true), a = hw >> 8;
+  if (a === 0x31) return 'JDM-001';
+  if (a === 0x43) return 'JDM-011';
+  if (a === 0x54) return 'JDM-030';
+  if (a >= 0x64 && a <= 0x74) return 'JDM-040';
+  if ((a > 0x80 && a < 0x84) || a === 0x93) return 'JDM-020';
+  if (a === 0xa4 || a === 0x90 || a === 0xa0) return 'JDM-050';
+  if (a === 0xb0) return 'JDM-055 (Scuf)';
+  if (a === 0xb4) return 'JDM-055';
+  return `unknown board (hw ${hw.toString(16).padStart(4, '0')})`;
+}
+
 // d is a DataView without the report id (what WebHID gives). Returns null for anything that is not a full report,
 // for example the short 0x01 reports a DS4 sends over Bluetooth before it is switched to full mode.
 export function parseReport(reportId, d) {

@@ -1,12 +1,18 @@
-// WebHID connection. Read only: this file only listens to input reports and never sends anything to the controller.
-import { SONY, MODELS, parseReport } from './parser.js';
+// WebHID connection. Read only: it listens to input reports and reads one feature report (the board model). It never
+// sends anything to the controller.
+import { SONY, MODELS, BOARD_REPORT, boardModel, parseReport } from './parser.js';
 
 const filters = Object.keys(MODELS).map(pid => ({ vendorId: SONY, productId: Number(pid) }));
 const isDs4 = d => d.vendorId === SONY && d.productId in MODELS;
 
+async function readBoard(d) {
+  const timeout = new Promise((_, no) => setTimeout(() => no(new Error('no answer')), 2000));
+  try { return boardModel(await Promise.race([d.receiveFeatureReport(BOARD_REPORT), timeout])); } catch { return 'board not readable'; }
+}
+
 export class Controller {
   constructor({ onSample, onChange }) {
-    Object.assign(this, { onSample, onChange, device: null, bus: 'USB', error: '', supported: 'hid' in navigator });
+    Object.assign(this, { onSample, onChange, device: null, opening: null, board: '', bus: 'USB', error: '', supported: 'hid' in navigator });
     this.count = 0; this.windowStart = 0; this.rate = 0; this.lastReport = -1e9;
     this.listener = e => this.report(e);
   }
@@ -15,7 +21,7 @@ export class Controller {
   async init() {
     if (!this.supported) { this.error = 'This browser has no WebHID. Use Chrome on a computer.'; this.onChange(); return; }
     navigator.hid.addEventListener('connect', e => { if (!this.device && isDs4(e.device)) this.open(e.device); });
-    navigator.hid.addEventListener('disconnect', e => { if (e.device === this.device) this.lost(); });
+    navigator.hid.addEventListener('disconnect', e => { if (e.device === this.opening) this.opening = null; if (e.device === this.device) this.lost(); });
     const known = (await navigator.hid.getDevices()).find(isDs4);
     if (known) await this.open(known);
   }
@@ -28,12 +34,17 @@ export class Controller {
   }
 
   async open(d) {
+    if (this.opening === d) return;
+    this.opening = d;
     try {
       if (!d.opened) await d.open();
+      const board = await readBoard(d);
+      if (this.opening !== d) return; // unplugged meanwhile
+      this.board = board;
       d.addEventListener('inputreport', this.listener);
       this.device = d; this.error = ''; this.bus = 'USB'; this.count = 0; this.rate = 0; this.windowStart = 0;
     } catch (e) { this.error = `Could not open the controller: ${e.message}`; }
-    this.onChange();
+    this.opening = null; this.onChange();
   }
 
   async close() {
@@ -64,6 +75,6 @@ export class Controller {
 
   info() {
     const d = this.device;
-    return d && { name: d.productName || 'DS4', model: MODELS[d.productId], pid: d.productId.toString(16).padStart(4, '0'), bus: this.bus };
+    return d && { name: d.productName || 'DS4', model: MODELS[d.productId], board: this.board, pid: d.productId.toString(16).padStart(4, '0'), bus: this.bus };
   }
 }

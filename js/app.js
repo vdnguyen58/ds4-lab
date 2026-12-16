@@ -114,7 +114,7 @@ async function exportSession(id, format = 'csv') {
 }
 
 async function sessions() {
-  return (await store.list()).map(({ id, label, startedAt, endedAt, device, n }) => ({ id, label, startedAt, samples: n, seconds: Math.round(n / 250), model: device?.model ?? null,
+  return (await store.list()).map(({ id, label, startedAt, endedAt, device, n }) => ({ id, label, startedAt, samples: n, seconds: Math.round(n / 250), model: device?.model ?? null, board: device?.board ?? null,
     state: id === recorder.meta?.id && recorder.active ? 'collecting' : endedAt ? 'complete' : 'interrupted' }));
 }
 
@@ -134,7 +134,7 @@ async function save(id, format) {
 
 function status() {
   const d = controller.info();
-  return { connected: !!d, model: d?.model ?? null, pid: d?.pid ?? null, bus: d?.bus ?? null, rateHz: controller.rateHz, collecting: recorder.active,
+  return { connected: !!d, model: d?.model ?? null, board: d?.board ?? null, pid: d?.pid ?? null, bus: d?.bus ?? null, rateHz: controller.rateHz, collecting: recorder.active,
     session: recorder.meta?.id ?? null, label: recorder.meta?.label ?? null, samples: recorder.rec?.n ?? 0, step: protocol.current().id ?? null, message: $('message').textContent || controller.error || null };
 }
 
@@ -147,7 +147,7 @@ async function listSessions() {
 
 function refresh() {
   const d = controller.info(), on = recorder.active, c = $('connection');
-  c.textContent = d ? `Connected: DS4 ${d.model}, pid ${d.pid}, ${d.bus}, ${controller.rateHz} Hz` : controller.error || 'Not connected. Plug the controller in with a USB cable.';
+  c.textContent = d ? `Connected: DS4 ${d.model}, ${d.board}, pid ${d.pid}, ${d.bus}, ${controller.rateHz} Hz` : controller.error || 'Not connected. Plug the controller in with a USB cable.';
   if (d && controller.error) c.textContent += `. ${controller.error}`;
   c.className = d ? 'on' : '';
   $('connect').disabled = !controller.supported; $('connect').textContent = d ? 'Change controller' : 'Connect controller';
