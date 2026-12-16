@@ -11,33 +11,43 @@ export function header(meta) {
   return `UNIT ${meta.label || 'unlabelled'} | session ${meta.id ?? '-'} | ${d.model ? [d.model, d.board, d.pid, d.bus].filter(Boolean).join(' ') : 'no device info'}`;
 }
 
-// detail: false gives one line per check and stays under 1000 characters, where the agent's browser tool cuts output
+// detail: false gives one line per check, with only the main number when it is OK, and stays under 1000 characters, where the agent's browser tool cuts output
 // off. true adds the individual numbers, the wanted values and what to do in each step to redo.
 export function reportText(a, meta = {}, detail = false) {
+  if (detail) return build(a, meta, true, 99);
+  let text; for (const positions of [6, 3, 0]) { text = build(a, meta, false, positions); if (text.length < 1000) break; }
+  return text;
+}
+
+// positions: how many rest positions to list per stick; 0 also gives failing checks only their main number.
+function build(a, meta, detail, positions) {
   if (a.error) return clean(`${header(meta)}\n${a.error}`);
   const L = [`${header(meta)} | ${a.sec.toFixed(0)} s at ${a.hz.toFixed(0)} Hz | ${a.markers ? `${a.markers} of 13 steps` : 'no steps'}`];
+  const full = c => detail || (positions > 0 && c.v !== 'OK');
   const want = s => detail ? ` (want ${s})` : '';
   for (const [name, s, btn] of [['LEFT', a.left, 'L3'], ['RIGHT', a.right, 'R3']]) {
-    const { rest, landing, twitch, circle, click } = s.checks;
+    const { position, rest, landing, twitch, circle, click } = s.checks;
     L.push(`${name} STICK: ${s.verdict}`);
-    L.push(`  rest: ${rest.v} | ${rest.rate.toFixed(2)} spikes per s, range ${rest.range}${detail ? ` (${rest.median ? 'median' : '90th percentile'} of ${rest.slices} slices)` : ''}${rest.at ? `, at (${f2(rest.at[0])}, ${f2(rest.at[1])})` : ''}${rest.position === 'CALIBRATE' ? ' LIKE THE LANDINGS' : ''}, ${rest.sec.toFixed(0)} s${want('0.3 per s or less, 3 counts or less, at 0.05 or less, 10 s or more')}`);
-    L.push(`  landing: ${landing.v} | ${landing.land.length} of ${landing.pushes}${landing.worst === undefined ? '' : `, worst ${landing.worst.toFixed(3)}${detail || landing.v !== 'OK' ? `, mean (${f2(landing.mean[0])}, ${f2(landing.mean[1])})` : ''}, spread ${landing.spread.toFixed(3)}${landing.offset ? ', SAME SPOT' : ''}`}${want('0.05 or less')}`);
+    const at = position.windows.map(w => `(${f2(w.x)},${f2(w.y)})`), cut = at.length > positions;
+    L.push(`  rest position: ${position.v} | ${at.length} windows, ${position.sec.toFixed(0)} s${position.spread === undefined ? '' : `, worst ${position.worst.toFixed(3)}, spread ${position.spread.toFixed(3)} (${position.axis})`}${position.worn ? `, worn centring${detail ? ': rests in a different place after each use' : ''}` : ''}${want('worst 0.05 or less, spread 0.04 or less')}${at.length && positions && full(position) ? ` | ${at.slice(0, positions).join(' ')}${cut ? ' ...' : ''}` : ''}`);
+    L.push(`  rest jitter: ${rest.v} | ${rest.rate.toFixed(2)} per s, range ${rest.range}${detail ? ` (${rest.median ? 'median' : '90th percentile'} of ${rest.slices} slices)` : ''}${full(rest) ? `, ${rest.sec.toFixed(0)} s` : ''}${want('0.3 per s or less, 3 counts or less, 10 s or more')}`);
+    L.push(`  landing: ${landing.v} | ${landing.land.length} of ${landing.pushes}${landing.worst === undefined ? '' : `, worst ${landing.worst.toFixed(3)}${detail || ['CALIBRATE', 'FAIL'].includes(landing.v) ? `, mean (${f2(landing.mean[0])}, ${f2(landing.mean[1])})` : ''}${full(landing) ? `, spread ${landing.spread.toFixed(3)}` : ''}${landing.offset ? ', SAME SPOT' : ''}`}${want('0.05 or less')}`);
     if (detail && landing.land.length) L.push('    ' + landing.land.map(q => `${q.from}(${f2(q.x)},${f2(q.y)})`).join(' '));
     const dirs = Object.entries(twitch.dirs).sort((p, q) => q[1] - p[1]);
-    L.push(`  edge twitch: ${twitch.v} | ${twitch.rate.toFixed(1)} spikes per s, ${twitch.sec.toFixed(0)} s${dirs.length ? `, ${detail ? 'by direction' : 'most at'} ${dirs.slice(0, detail ? 8 : 2).map(([d, c]) => `${d} ${c}`).join(' ')}` : ''}${want('0.5 per s or less')}`);
+    L.push(`  edge twitch: ${twitch.v} | ${twitch.rate.toFixed(1)} per s${full(twitch) ? `, ${twitch.sec.toFixed(0)} s` : ''}${dirs.length && full(twitch) ? `, ${detail ? 'by direction' : 'most at'} ${dirs.slice(0, detail ? 8 : 2).map(([d, c]) => `${d} ${c}`).join(' ')}` : ''}${want('0.5 per s or less')}`);
     if (circle.v === 'INSUFFICIENT') L.push(`  circle: ${circle.v} | ${circle.sectors} of 36 sectors`);
     else {
-      const sh = circle.short, list = sh.slice(0, detail ? 36 : 3).map(q => `${q.deg}deg ${q.r.toFixed(2)}`).join(', ');
-      L.push(`  circle: ${circle.v} | min ${circle.min.toFixed(2)}, max ${circle.max.toFixed(2)}, ${circle.square ? 'square-ish' : 'round'} ${circle.shape.toFixed(2)}${sh.length ? `, SHORT in ${sh.length}: ${list}${!detail && sh.length > 3 ? ' ...' : ''}` : ''}${want('0.95 or more everywhere')}`);
+      const sh = circle.short, list = sh.slice(0, detail ? 36 : positions ? 3 : 1).map(q => `${q.deg}deg ${q.r.toFixed(2)}`).join(', ');
+      L.push(`  circle: ${circle.v} | min ${circle.min.toFixed(2)}${full(circle) ? `, max ${circle.max.toFixed(2)}` : ''}, ${circle.square ? 'square-ish' : 'round'}${full(circle) ? ` ${circle.shape.toFixed(2)}` : ''}${sh.length ? `, SHORT in ${sh.length}: ${list}${!detail && sh.length > (positions ? 3 : 1) ? ' ...' : ''}` : ''}${want('0.95 or more everywhere')}`);
     }
-    L.push(`  ${btn}: ${click.v} | ${click.real} presses, ${click.chatter} chatter${detail ? `, hold ms ${click.holds.map(h => h.toFixed(0)).join(' ')}` : ''}`);
+    L.push(`  ${btn}: ${click.v} | ${click.real} presses${full(click) ? `, ${click.chatter} chatter` : ''}${detail ? `, hold ms ${click.holds.map(h => h.toFixed(0)).join(' ')}` : ''}`);
   }
   const b = a.buttons;
   L.push(`BUTTONS: ${b.missing.length ? `NOT SEEN | ${detail || b.missing.length < 9 ? b.missing.join(' ') : `${b.missing.length} of 18`}` : 'OK | all 18 seen'}`);
   if (detail) L.push('    ' + Object.entries(b.count).map(([n, c]) => `${n} ${c}`).join(', '));
-  for (const [name, t] of [['L2', a.l2], ['R2', a.r2]]) L.push(`${name}: ${t.v} | ${t.presses ? `presses ${t.peaks.slice(0, detail ? 99 : 8).join(' ')}${!detail && t.presses > 8 ? ' ...' : ''}${t.presses > 8 ? `, max ${t.max}` : ''}` : `no full press, max ${t.max}`}, at 0 for ${t.zeroSec.toFixed(1)} s${t.stuck ? ', STAYS ABOVE 5 (finger on it, redo F-release)' : ''}${want('one press of 250 or more and a clean 0')}`);
+  for (const [name, t] of [['L2', a.l2], ['R2', a.r2]]) L.push(`${name}: ${t.v} | ${t.presses ? `presses ${t.peaks.slice(0, detail ? 99 : 8).join(' ')}${!detail && t.presses > 8 ? ` ... max ${t.max}` : ''}${t.varies ? ' (press force varies)' : ''}` : `no full press, max ${t.max}`} | back to 0 for ${t.backSec.toFixed(1)} s${t.stuck ? ', STAYS ABOVE 5 (finger on it, redo F-release)' : ''}${want('one press of 250 or more and a clean 0')}`);
   const tp = a.touch;
-  L.push(`TOUCHPAD: ${tp.v} | ${tp.touches} touches, 2-finger ${tp.two ? 'seen' : 'not seen'}${tp.x && (detail || tp.v !== 'OK') ? `, x ${tp.x.join('-')} of 0-1919, y ${tp.y.join('-')} of 0-942` : ''}`);
+  L.push(`TOUCHPAD: ${tp.v} | ${full(tp) ? `${tp.touches} touches, ` : ''}2-finger ${tp.two ? 'seen' : 'not seen'}${tp.x && (detail || tp.v !== 'OK') ? `, x ${tp.x.join('-')} of 0-1919, y ${tp.y.join('-')} of 0-942` : ''}`);
   if (a.redo.length) L.push('TO REDO: ' + (detail ? a.redo.map(id => `${id} (${stepById(id).todo})`).join('; ') : a.redo.join(' ')));
   return clean(L.join('\n'));
 }

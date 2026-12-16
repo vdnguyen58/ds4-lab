@@ -3,15 +3,26 @@
 // This is a port of ds4-tester-v2.js (kept in test/reference). The thresholds were calibrated on real controllers:
 // do not change them without new bench data. test/parity.test.js checks every number against the original.
 //
-// The checks work on segments [from, to) of a recording. With step markers each check gets only its own step (rest gets
-// all the time the stick was not being tested); without them it gets the whole session and relies on the v2 heuristics.
-//
-// Changed from v2 after the first real unit (#4): rest needs 10 s instead of 3, uses the median range below 20 slices,
-// and also judges where the stick rests.
+// The checks work on segments [from, to) of a recording. With step markers each check gets only its own step; without
+// them it gets the whole session and relies on the v2 heuristics. The two rest checks are not from v2: they use every
+// quiet window of the session, because a worn stick comes to rest in a different place after each use.
 
-import { STEPS } from './steps.js';
+import { STEPS, markerStep } from './steps.js';
 
 const HZ = 250; // the DS4 report rate over USB; v2 counts time in samples at this rate
+
+// Limits of the rest checks. First estimates from 3 real units (#4 twice, #10): tune them when healthy units come in.
+// Positions are normalised: 0 is centre, 1.0 is full deflection, one count is 0.008.
+export const QUIET = { radius: 0.25, minSec: 2, settleSec: 1, moveCounts: 8 };
+export const REST_POSITION = {
+  worstOk: 0.05, worstFail: 0.10,       // furthest window from centre, worst axis
+  spreadOk: 0.04, spreadFail: 0.08,     // how far apart the windows are, worst axis. Between #4 left (0.071, judged not
+                                        // a fail) and the least bad worn stick, #4 right (0.094)
+  spreadCalibrate: 0.03,                // off centre, but always in the same place
+  agree: 0.03,                          // average rest and average landing count as the same place
+  minWindows: 3, minSec: 20,
+};
+export const REST_JITTER = { rateOk: 0.3, rateFail: 2, rangeOk: 3, rangeFail: 5, p90Slices: 20, minSec: 10 };
 
 export const nv = c => (c - 128) / 127;
 const med = a => { const s = Array.from(a).sort((p, q) => p - q); return s[s.length >> 1]; };
@@ -38,18 +49,53 @@ export function pickSteps(rec, [from, to]) {
   return new Map([...runs].map(([code, r]) => [code, r.seg]));
 }
 
-// Where one stick was not being tested: everything outside its own steps, without the first second of step A (the
-// controller has just been put down) and without step A attempts that were disturbed or skipped.
-export function quietSegments(rec, [from, to], side) {
-  const own = new Set(STEPS.filter(s => s.side === side).map(s => s.code)), skipped = new Set(rec.skipped || []), out = [];
-  for (let k = from; k < to;) {
-    const m = rec.step[k], code = m & 0xff; let a = k;
-    while (k < to && rec.step[k] === m) k++;
-    if (own.has(code) || (code === 1 && skipped.has(m))) continue;
-    if (code === 1) { const t0 = rec.t[a]; while (a < k && rec.t[a] < t0 + 1000) a++; }
-    if (out.length && out.at(-1)[1] === a) out.at(-1)[1] = k; else if (a < k) out.push([a, k]);
+// Splits a quiet stretch [a, b) where the stick moves more than 8 counts within a second (a thumb brushing it) and
+// drops the moving parts. It looks at medians of 0.4 s, so the spikes of a bad wiper do not count as movement.
+function stillParts(rec, a, b, off) {
+  const size = 25, n = Math.floor((b - a) / size), out = []; if (n < 1) return out;
+  const moving = new Uint8Array(n);
+  for (const c of [off, off + 1]) {
+    const m = new Uint8Array(n);
+    for (let i = 0; i < n; i++) { const lo = Math.max(a, a + i * size - 38), v = []; for (let j = lo; j < Math.min(b, lo + 101); j++) v.push(rec.v[j * 4 + c]); m[i] = med(v); }
+    for (let i = 0; i < n; i++) if (range(m, Math.max(0, i - 5), Math.min(n, i + 6)) > QUIET.moveCounts) moving[i] = 1;
+  }
+  for (let i = 0; i < n;) {
+    while (i < n && moving[i]) i++;
+    const s = i; while (i < n && !moving[i]) i++;
+    if (i > s) out.push([a + s * size, i === n ? b : a + i * size]);
   }
   return out;
+}
+
+// Where a stick was left alone: 2 s or more near centre, outside this stick's own steps, without the first second.
+export function quietWindows(rec, [from, to], side, off) {
+  const own = new Set(STEPS.filter(s => s.side === side).map(s => s.code)), out = [];
+  const quiet = j => !own.has(rec.step[j] & 0xff) && Math.hypot(nv(rec.v[j * 4 + off]), nv(rec.v[j * 4 + off + 1])) < QUIET.radius;
+  for (let k = from; k < to;) {
+    while (k < to && !quiet(k)) k++;
+    const a = k; while (k < to && quiet(k)) k++;
+    for (const [p, q] of stillParts(rec, a, k, off)) {
+      if (q - p < QUIET.minSec * HZ) continue;
+      const s = p + QUIET.settleSec * HZ, axis = c => { const v = []; for (let j = s; j < q; j++) v.push(rec.v[j * 4 + c]); return nv(med(v)); };
+      out.push({ from: s, to: q, x: axis(off), y: axis(off + 1), sec: (q - s) / HZ, step: markerStep(rec.step.subarray(p, q).find(m => m))?.id ?? null });
+    }
+  }
+  return out;
+}
+
+// Rest position: a healthy stick comes back to the same place, near centre, every time it is left alone.
+export function positionCheck(windows) {
+  const L = REST_POSITION, sec = windows.reduce((a, w) => a + w.sec, 0), r = { v: 'INSUFFICIENT', sec, windows };
+  if (windows.length < L.minWindows || sec < L.minSec) return r;
+  const apart = axis => { const v = windows.map(w => w[axis]); return Math.max(...v) - Math.min(...v); };
+  const [x, y] = [apart('x'), apart('y')], avg = axis => windows.reduce((a, w) => a + w[axis] * w.sec, 0) / sec;
+  r.worst = Math.max(...windows.map(w => Math.max(Math.abs(w.x), Math.abs(w.y))));
+  r.spread = Math.max(x, y); r.axis = x >= y ? 'X' : 'Y'; r.mean = [avg('x'), avg('y')];
+  r.worn = r.spread > L.spreadFail;
+  r.v = r.worn || r.worst > L.worstFail ? 'FAIL'
+    : r.worst <= L.worstOk ? (r.spread <= L.spreadOk ? 'OK' : 'BORDERLINE')
+    : r.spread <= L.spreadCalibrate ? 'CALIBRATE' : 'BORDERLINE';
+  return r;
 }
 
 function stickData(rec, [from, to], off) {
@@ -63,51 +109,30 @@ function stickData(rec, [from, to], off) {
 
 const range = (V, a, b) => { let lo = 255, hi = 0; for (let k = a; k < b; k++) { if (V[k] < lo) lo = V[k]; if (V[k] > hi) hi = V[k]; } return hi - lo; };
 
-// Rest jitter: windows near centre (r < 0.25), trimmed 300 ms at both ends, excluding 500 ms around this stick's own
-// L3/R3 clicks (the thumb moves the stick while clicking). Jitter is out-and-back spikes (4+ counts away and straight
-// back) per second, and the 90th-percentile range in 0.5 s slices (the median below 20 slices, where the 90th percentile
-// would be the worst slice and one bump would fail a stick). A thumb moves the stick smoothly; a bouncing wiper
-// flips back and forth.
-export function restCheck(rec, segs, off, clickMask) {
-  let samples = 0, spikes = 0, sx = 0, sy = 0; const slices = [];
-  for (const seg of segs) {
-    const { X, Y, R, n } = stickData(rec, seg, off), near = new Uint8Array(n);
-    for (let k = 0, filled = 0; k < n; k++) if (rec.b[(seg[0] + k) * 5 + 1] & clickMask) {
-      const end = Math.min(n, k + 125);
-      for (let q = Math.max(filled, k - 125, 0); q < end; q++) near[q] = 1;
-      filled = end;
+// Rest jitter, in the given windows without 500 ms around this stick's own L3/R3 clicks (the thumb moves the stick while
+// clicking): out-and-back spikes (4+ counts away and straight back) per second, and the range in 0.5 s slices. A thumb
+// moves the stick smoothly; a bouncing wiper flips back and forth. With few slices the 90th percentile is the worst
+// slice and one bump would fail a stick, so then it is the median.
+export function jitterCheck(rec, segs, off, clickMask) {
+  const L = REST_JITTER, slices = []; let samples = 0, spikes = 0;
+  for (const [from, to] of segs) {
+    const near = new Uint8Array(to - from);
+    for (let j = Math.max(0, from - 125), filled = 0; j < Math.min(rec.n, to + 125); j++) if (rec.b[j * 5 + 1] & clickMask) {
+      const end = Math.min(to, j + 125) - from;
+      for (let q = Math.max(filled, j - 125 - from, 0); q < end; q++) near[q] = 1;
+      filled = Math.max(filled, end);
     }
-    let k = 0;
-    while (k < n) {
-      while (k < n && R[k] >= 0.25) k++;
-      const a = k; while (k < n && R[k] < 0.25) k++;
-      const s = a + 75, e = k - 75;
-      if (e - s < 250) continue;
-      for (let q = s + 1; q < e - 1; q++) {
-        if (near[q]) continue; samples++; sx += X[q]; sy += Y[q];
-        for (const V of [X, Y]) { const d1 = V[q] - V[q - 1], d2 = V[q + 1] - V[q]; if (Math.abs(d1) >= 4 && Math.abs(d2) >= 4 && Math.sign(d1) !== Math.sign(d2) && Math.abs(V[q + 1] - V[q - 1]) <= 2) spikes++; }
-      }
-      for (let q = s; q + 125 <= e; q += 125) {
-        let skip = false; for (let z = q; z < q + 125; z++) if (near[z]) { skip = true; break; } if (skip) continue;
-        slices.push(Math.max(range(X, q, q + 125), range(Y, q, q + 125)));
-      }
+    const { X, Y, n } = stickData(rec, [from, to], off);
+    for (let q = 1; q < n - 1; q++) {
+      if (near[q]) continue; samples++;
+      for (const V of [X, Y]) { const d1 = V[q] - V[q - 1], d2 = V[q + 1] - V[q]; if (Math.abs(d1) >= 4 && Math.abs(d2) >= 4 && Math.sign(d1) !== Math.sign(d2) && Math.abs(V[q + 1] - V[q - 1]) <= 2) spikes++; }
     }
+    for (let q = 0; q + 125 <= n; q += 125) if (!near.subarray(q, q + 125).includes(1)) slices.push(Math.max(range(X, q, q + 125), range(Y, q, q + 125)));
   }
   slices.sort((p, q) => p - q);
-  const n = slices.length, median = n < 20, sec = samples / HZ, rate = samples ? spikes / sec : 0;
-  const spread = n ? slices[Math.floor(n * (median ? 0.5 : 0.9))] : 0, at = samples ? [nv(sx / samples), nv(sy / samples)] : null;
-  const jitter = (rate > 2 || spread > 5) ? 'FAIL' : (rate > 0.3 || spread > 3) ? 'BORDERLINE' : 'OK';
-  return { v: sec < 10 ? 'INSUFFICIENT' : jitter, jitter, sec, rate, range: spread, slices: n, median, at };
-}
-
-// Where the stick rests, on the same scale as the landings (worst axis). Resting off centre in the same place as it
-// lands (within 0.03, the v2 limit for "the same spot") is centre calibration, not wear.
-export function restPosition(rest, landing) {
-  const off = rest.at ? Math.max(Math.abs(rest.at[0]), Math.abs(rest.at[1])) : 0;
-  const same = !!(rest.at && landing.mean) && Math.hypot(rest.at[0] - landing.mean[0], rest.at[1] - landing.mean[1]) <= 0.03;
-  rest.position = off <= 0.05 ? 'OK' : same ? 'CALIBRATE' : off <= 0.10 ? 'BORDERLINE' : 'FAIL';
-  if (rest.v !== 'INSUFFICIENT' && RANK[rest.position] > RANK[rest.v]) rest.v = rest.position;
-  return rest;
+  const n = slices.length, median = n < L.p90Slices, sec = samples / HZ, rate = samples ? spikes / sec : 0;
+  const spread = n ? slices[Math.floor(n * (median ? 0.5 : 0.9))] : 0;
+  return { v: sec < L.minSec ? 'INSUFFICIENT' : (rate > L.rateFail || spread > L.rangeFail) ? 'FAIL' : (rate > L.rateOk || spread > L.rangeOk) ? 'BORDERLINE' : 'OK', sec, rate, range: spread, slices: n, median };
 }
 
 // Landings after release: median from 150 ms after dropping below 0.2, steady within 3 counts for 200 ms or more.
@@ -228,14 +253,14 @@ export function buttonCheck(rec, [from, to]) {
 // seg holds the presses: the whole session, because one full press anywhere shows that the trigger reaches the end.
 // offSeg is the "fingers off" step; without it the windows come from seg too, as in v2.
 export function triggerCheck(rec, seg, o, offSeg = null) {
-  const peaks = []; let max = 0, clean = 0, stuck = 0, longest = 0, cur = 0;
+  const peaks = []; let max = 0, clean = 0, stuck = 0, back = 0, cur = 0;
   const at = j => rec.b[j * 5 + o], [from, to] = seg;
   const judge = (a, b) => {
     if (b - a < 500) return;
     let zero = 0, min = 255; for (let j = a; j < b; j++) { const x = at(j); if (x === 0) zero++; if (x < min) min = x; }
     if (zero / (b - a) >= 0.98) clean++; if (min > 5) stuck++;
   };
-  for (let j = from; j < to; j++) { const x = at(j); if (x > max) max = x; if (x === 0) { cur++; if (cur > longest) longest = cur; } else cur = 0; }
+  for (let j = from; j < to; j++) { const x = at(j); if (x > max) max = x; if (x === 0 && max >= 200) { cur++; if (cur > back) back = cur; } else cur = 0; }
   for (let k = from; k < to;) {
     while (k < to && at(k) < 200) k++; if (k >= to) break;
     let peak = 0; while (k < to && at(k) > 20) peak = Math.max(peak, at(k++));
@@ -245,7 +270,7 @@ export function triggerCheck(rec, seg, o, offSeg = null) {
   }
   if (offSeg) judge(offSeg[0] + 75, offSeg[1]);
   const presses = peaks.length;
-  return { v: presses < 2 ? 'INSUFFICIENT' : max < 250 ? 'FAIL' : clean > 0 ? 'OK' : stuck > 0 ? 'FAIL' : 'CHECK', max, presses, peaks, clean, stuck, zeroSec: longest / HZ };
+  return { v: presses < 2 ? 'INSUFFICIENT' : max < 250 ? 'FAIL' : clean > 0 ? 'OK' : stuck > 0 ? 'FAIL' : 'CHECK', max, presses, peaks, clean, stuck, varies: max >= 250 && peaks.some(p => p < 250), backSec: back / HZ };
 }
 
 export const TOUCH_EDGES = { left: 100, right: 1800, top: 100, bottom: 840 }; // v2 limits, of 0-1919 and 0-942
@@ -264,6 +289,14 @@ export function touchCheck(rec, [from, to]) {
 const RANK = { FAIL: 4, CALIBRATE: 3, BORDERLINE: 2, INSUFFICIENT: 1, OK: 0 };
 const VERDICT = { FAIL: 'REPLACE', CALIBRATE: 'CALIBRATE THEN RETEST', BORDERLINE: 'BORDERLINE', INSUFFICIENT: 'INCOMPLETE', OK: 'PASS' };
 
+// Calibration only helps when the stick rests and lands in one and the same place off centre. If only one check says so,
+// the stick is BORDERLINE, or INCOMPLETE when the other check had too little data.
+function offsetVerdict(position, landing) {
+  if (position.v === 'INSUFFICIENT' || landing.v === 'INSUFFICIENT') return 'INSUFFICIENT';
+  const same = Math.hypot(position.mean[0] - landing.mean[0], position.mean[1] - landing.mean[1]) <= REST_POSITION.agree;
+  return position.v === 'CALIBRATE' && landing.v === 'CALIBRATE' && same ? 'CALIBRATE' : 'BORDERLINE';
+}
+
 export function analyze(rec) {
   const all = lastSession(rec), n = all[1] - all[0];
   if (n < 500) return { error: `Not enough data (${n} samples). Connect the controller and collect some more.`, samples: n };
@@ -274,15 +307,16 @@ export function analyze(rec) {
   const redo = new Set();
 
   const stick = (side, off, mask) => {
-    const edge = use(`C-${side}`, `D-${side}`);
+    const edge = use(`C-${side}`, `D-${side}`), windows = quietWindows(rec, all, side, off);
     const checks = {
-      rest: restCheck(rec, quietSegments(rec, all, side), off, mask), landing: landingCheck(rec, use(`B-${side}`), off),
+      position: positionCheck(windows), rest: jitterCheck(rec, windows.map(w => [w.from, Math.max(w.from, w.to - 75)]), off, mask), landing: landingCheck(rec, use(`B-${side}`), off),
       twitch: twitchCheck(rec, edge, off), circle: circleCheck(rec, edge, off), click: clickCheck(rec, use(`E-${side}`), mask),
     };
-    restPosition(checks.rest, checks.landing);
-    const from = { rest: 'A', landing: `B-${side}`, twitch: `D-${side}`, circle: `C-${side}`, click: `E-${side}` };
+    const from = { position: 'A', rest: 'A', landing: `B-${side}`, twitch: `D-${side}`, circle: `C-${side}`, click: `E-${side}` };
     for (const c in checks) if (checks[c].v === 'INSUFFICIENT') redo.add(from[c]);
-    const worst = Object.values(checks).reduce((a, c) => RANK[c.v] > RANK[a] ? c.v : a, 'OK');
+    if (checks.position.v === 'INSUFFICIENT') redo.add(`B-${side}`); // a new window needs the stick to be used in between
+    const offset = offsetVerdict(checks.position, checks.landing);
+    const worst = Object.values(checks).map(c => c.v === 'CALIBRATE' ? offset : c.v).reduce((a, v) => RANK[v] > RANK[a] ? v : a, 'OK');
     return { verdict: VERDICT[worst], checks };
   };
   const left = stick('left', 0, 0x40), right = stick('right', 2, 0x80);

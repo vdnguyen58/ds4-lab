@@ -4,7 +4,7 @@ const ANGLE = { RIGHT: 0, 'UP-RIGHT': 1, UP: 2, 'UP-LEFT': 3, LEFT: 4, 'DOWN-LEF
 const BUTTON = [[0x28, 0, 0], [0x48, 0, 0], [0x18, 0, 0], [0x88, 0, 0], [0, 0, 0], [2, 0, 0], [4, 0, 0], [6, 0, 0], [8, 1, 0], [8, 2, 0], [8, 0x10, 0], [8, 0x20, 0], [8, 0, 1], [8, 0, 2]];
 
 export function robot(step, faults = {}, rand = Math.random) {
-  let id = '', k = 0, flick = -1, angle = 0, dir = null; const home = { left: [0, 0], right: [0, 0] };
+  let id = '', k = 0, flick = -1, angle = 0, dir = null; const home = { left: faults.left?.offset ?? [0, 0], right: faults.right?.offset ?? [0, 0] };
   const c = v => Math.max(0, Math.min(255, Math.round(v)));
   return () => {
     const st = step(); if (st.id !== id) { id = st.id; k = 0; flick = -1; angle = 0; } else k++;

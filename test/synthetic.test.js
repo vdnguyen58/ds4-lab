@@ -13,7 +13,7 @@ for (const markers of [false, true]) for (const [name, [opts, left, right, culpr
     const bad = left !== 'PASS' ? a.left : a.right;
     if (culprit) for (const [c, r] of Object.entries(bad.checks)) {
       if (c === culprit) assert.ok(['FAIL', 'CALIBRATE'].includes(r.v), `${c} must be the failing check`);
-      else if (!(c === 'rest' && culprit === 'landing')) assert.ok(['OK', 'INSUFFICIENT'].includes(r.v), `${c} must not fail too`); // a stick that lands off centre also rests there
+      else if (!(c === 'position' && culprit === 'landing')) assert.ok(['OK', 'INSUFFICIENT'].includes(r.v), `${c} must not fail too`); // a stick that lands off centre also rests there
     }
   });
 }
@@ -29,8 +29,8 @@ test('reports never look like a query string', () => {
 
 test('the compact report has one line per check', () => {
   const lines = reportText(analyze(simulate())).split('\n');
-  for (const c of ['rest', 'landing', 'edge twitch', 'circle']) assert.equal(lines.filter(l => l.startsWith(`  ${c}: `)).length, 2);
-  assert.ok(lines.length <= 18 && lines.every(l => l.length < 400), lines.join('\n'));
+  for (const c of ['rest position', 'rest jitter', 'landing', 'edge twitch', 'circle']) assert.equal(lines.filter(l => l.startsWith(`  ${c}: `)).length, 2);
+  assert.ok(lines.length <= 20 && lines.every(l => l.length < 400), lines.join('\n'));
 });
 
 test('the compact report fits in the 1000 characters the browser tool shows', () => {

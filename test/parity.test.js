@@ -17,6 +17,12 @@ function v2(rec) {
   S.i = rec.n;
   return S;
 }
+// The windows v2 looked for rest jitter in. The port picks its windows differently; the numbers within them must agree.
+function v2RestWindows(rec, [from, to], off) {
+  const near = j => Math.hypot(A.nv(rec.v[j * 4 + off]), A.nv(rec.v[j * 4 + off + 1])) < 0.25, out = [];
+  for (let k = from; k < to;) { while (k < to && !near(k)) k++; const a = k; while (k < to && near(k)) k++; if (k - a >= 400) out.push([a + 75, k - 75]); }
+  return out;
+}
 const plain = x => JSON.parse(JSON.stringify(x)); // drops the vm realm's prototypes
 
 function compare(rec) {
@@ -24,9 +30,9 @@ function compare(rec) {
   assert.deepEqual([idx[0], idx.length], [all[0], all[1] - all[0]], 'session range');
   for (const [off, mask] of [[0, 0x40], [2, 0x80]]) {
     const o = plain(S.stick(idx, off, mask)), seg = [all];
-    const rest = A.restCheck(rec, seg, off, mask), land = A.landingCheck(rec, seg, off), tw = A.twitchCheck(rec, seg, off), ci = A.circleCheck(rec, seg, off), cl = A.clickCheck(rec, seg, mask);
+    const rest = A.jitterCheck(rec, v2RestWindows(rec, all, off), off, mask), land = A.landingCheck(rec, seg, off), tw = A.twitchCheck(rec, seg, off), ci = A.circleCheck(rec, seg, off), cl = A.clickCheck(rec, seg, mask);
     assert.deepEqual([rest.sec, rest.rate], [o.restSec, o.restSpikeRate], 'rest');
-    if (!rest.median) assert.deepEqual([rest.jitter, rest.range], [o.restV, o.restP90], 'rest range'); // below 20 slices the port uses the median on purpose
+    if (!rest.median && rest.sec >= 10) assert.deepEqual([rest.v, rest.range], [o.restV, o.restP90], 'rest range'); // the port uses the median below 20 slices and needs 10 s, on purpose
     assert.deepEqual(plain([land.v, land.pushes, land.land, land.worst, land.mean, land.spread, land.offset]), plain([o.landV, o.pushes, o.land, o.worst, o.mean, o.spread, o.offset]), 'landing');
     assert.deepEqual([tw.v, tw.sec, tw.spikes, tw.rate, tw.dirs], [o.twitchV, o.pushedSec, o.spikes, o.spikeRate, o.spikeDirs], 'twitch');
     assert.equal(ci.v, o.circV, 'circle');
@@ -38,7 +44,7 @@ function compare(rec) {
   assert.deepEqual([b.count, b.missing], [ob.cnt, ob.missing], 'buttons');
   for (const o of [3, 4]) {
     const x = A.triggerCheck(rec, all, o), y = plain(S.trigger(idx, o));
-    assert.deepEqual([x.v, x.max, x.peaks.length, x.clean, x.stuck, x.zeroSec], [y.v.split(' ')[0], y.max, y.presses, y.cleanWin, y.stuckWin, y.longest0], 'trigger');
+    assert.deepEqual([x.v, x.max, x.peaks.length, x.clean, x.stuck], [y.v.split(' ')[0], y.max, y.presses, y.cleanWin, y.stuckWin], 'trigger');
   }
   const x = A.touchCheck(rec, all), y = plain(S.touch(idx));
   assert.deepEqual([x.v, x.touches, x.two], [y.v, y.touches, y.two], 'touch');

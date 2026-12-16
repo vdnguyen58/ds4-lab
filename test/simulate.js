@@ -1,4 +1,4 @@
-// Simulated controllers: the stick model from the original ds4-tester-synthetic-tests.js, unchanged.
+// Simulated controllers: the stick model from the original ds4-tester-synthetic-tests.js.
 import { Recording } from '../js/recording.js';
 
 export function rng(seed) { let s = seed; return () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648; }
@@ -13,14 +13,16 @@ export function simulate(opts = {}, { markers = false } = {}) {
   };
   const model = side => opts[side] || {};
   const rest = (side, base) => { const j = model(side).restJitter || 1; return [base[0] + (r() - 0.5) * 2 * j, base[1] + (r() - 0.5) * 2 * j]; };
-  let landL = [128, 128], landR = [128, 128];
+  // A constant offset is there from the start (the original began at centre, before the first flick).
+  const home = side => { const o = model(side).offset || [0, 0]; return [128 + o[0], 128 + o[1]]; };
+  let landL = home('L'), landR = home('R');
   const seg = (n, fL, fR, btn) => { for (let k = 0; k < n; k++) push(fL(k), fR(k), btn ? btn(k) : undefined); };
   const out = (side, x, y) => {
     const m = model(side); let X = 128 + x * 127, Y = 128 + y * 127;
     if (m.twitch && r() < m.twitch / 250) { if (r() < 0.5) X += 9; else Y -= 9; }
     return [X + (r() - 0.5) * 1.5, Y + (r() - 0.5) * 1.5];
   };
-  const land = (side, dx, dy) => { const m = model(side); if (m.offset) return [128 + m.offset[0], 128 + m.offset[1]]; if (m.slop) return [128 + dx * m.slop, 128 + dy * m.slop]; return [128 + (r() - 0.5) * 3, 128 + (r() - 0.5) * 3]; };
+  const land = (side, dx, dy) => { const m = model(side); if (m.offset) return [128 + m.offset[0], 128 + m.offset[1]]; if (m.wander) return [128 + dx * m.wander, 128 + dy * m.wander]; if (m.slop) return [128 + dx * m.slop, 128 + dy * m.slop]; return [128 + (r() - 0.5) * 3, 128 + (r() - 0.5) * 3]; };
   const restL = () => rest('L', landL), restR = () => rest('R', landR);
 
   step = 1; seg(1500, restL, restR);
@@ -56,6 +58,8 @@ export function simulate(opts = {}, { markers = false } = {}) {
 
 export const CASES = {
   'healthy both': [{}, 'PASS', 'PASS'],
+  // The default model lands within 0.012 of centre; this one wanders a little more and must still pass.
+  'healthy, rests within 0.02 everywhere': [{ L: { wander: 2.5 }, R: { wander: 2.5 } }, 'PASS', 'PASS'],
   'R jitter at rest (#3 right)': [{ R: { restJitter: 15 } }, 'PASS', 'REPLACE', 'rest'],
   'L edge twitch 15/s (#3 left)': [{ L: { twitch: 15 } }, 'REPLACE', 'PASS', 'twitch'],
   'L constant offset (#1 left)': [{ L: { offset: [-8, -3] } }, 'CALIBRATE THEN RETEST', 'PASS', 'landing'],

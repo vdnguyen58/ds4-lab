@@ -20,7 +20,7 @@ Needs Chrome on a computer and a USB cable.
 
 | Step | What to do | Used for |
 |---|---|---|
-| A | Hands off for 5 s. Touching the controller starts it again | rest, with the quiet time of the other steps |
+| A | Hands off for 5 s. Touching the controller starts it again | rest position and jitter, with the quiet time of the other steps |
 | B | Each stick: 8 flicks to the edge, 1 s pause after each | landing |
 | C | Each stick: 2 slow circles each way, against the edge | circle, edge twitch |
 | D | Each stick: slow sweeps along the edge, 10 s pushed out | circle, edge twitch |
@@ -30,34 +30,37 @@ Needs Chrome on a computer and a USB cable.
 
 Every sample carries a marker with its step. A check uses its own step when that was recorded, and the whole session otherwise. Three checks look wider:
 
-- **Rest** uses every quiet stretch in which that stick was not being tested, without the first second of step A.
+- **Rest position** and **rest jitter** use every quiet window: 2 s or more near centre, outside that stick's own steps, without the first second. A window is split where a thumb moves the stick by more than 8 counts within a second.
 - **Buttons** and the **trigger presses** count in the whole session: one full press anywhere shows that the trigger gets there.
 
 ## Thresholds
 
-Calibrated on real controllers; the tests compare the numbers with the original tester in `test/reference`. The rest position, the 10 s minimum and the median are additions to it. Counts are raw stick values (0-255); radii are 0 at centre and 1.0 at full deflection.
+Calibrated on real controllers; the tests compare the numbers with the original tester in `test/reference`. The rest checks are additions, with first estimates from three real sessions (`test/fixtures`): their limits are the constants at the top of `js/analysis.js`. Counts are raw stick values (0-255); radii are 0 at centre and 1.0 at full deflection.
 
 | Check | OK | BORDERLINE | FAIL |
 |---|---|---|---|
-| Rest: out-and-back spikes per s | 0.3 or less | 2 or less | more than 2 |
-| Rest: range, 90th percentile of 0.5 s slices (median below 20 slices) | 3 counts or less | 5 or less | more than 5 |
-| Rest: average position, worst axis | 0.05 or less | 0.10 or less | more than 0.10 |
+| Rest jitter: out-and-back spikes per s | 0.3 or less | 2 or less | more than 2 |
+| Rest jitter: range, 90th percentile of 0.5 s slices (median below 20 slices) | 3 counts or less | 5 or less | more than 5 |
+| Rest position: furthest window from centre, worst axis | 0.05 or less | 0.10 or less | more than 0.10 |
+| Rest position: spread between windows, worst axis | 0.04 or less | 0.08 or less | more than 0.08 |
 | Landing: worst distance from centre on one axis | 0.05 or less | 0.10 or less | more than 0.10 |
 | Edge twitch: spikes per s while pushed out | 0.5 or less | 3 or less | more than 3 |
 | Circle: reach in every 10-degree sector | 0.95 or more | 0.90 or more | below 0.90 |
 | L3, R3: chatter edges | 0 | 1 | 2 or more |
-| L2, R2 | reaches 250 and returns to exactly 0 | | below 250, or stays above 5 |
+| L2, R2 | a press reaches 250, and it returns to exactly 0 | | no press reaches 250, or it stays above 5 |
 
-- **CALIBRATE:** the stick lands off centre, but in the same spot from every direction (mean more than 0.04 away, spread 0.03 or less), or it rests off centre within 0.03 of its average landing. That is centre calibration, not wear.
+- **CALIBRATE:** the stick lands off centre, but in the same spot from every direction (mean more than 0.04 away, spread 0.03 or less). For the rest position: more than 0.05 from centre, spread 0.03 or less. That is centre calibration, not wear.
+- **Worn centring:** the stick comes to rest in a different place after each use. Calibration cannot fix that.
+- **Press force varies:** some trigger presses reached 250 and some did not. Not a fail.
 - **Square-ish output** (diagonals more than 1.15 times the cardinals) is normal for many new sticks and does not fail.
-- **Minimum data:** 10 s of rest, 6 landings from 4 directions, 10 s pushed out, 32 of 36 sectors, 5 clicks, 2 trigger presses.
+- **Minimum data:** 3 quiet windows and 20 s for the rest position, 10 s for the jitter, 6 landings from 4 directions, 10 s pushed out, 32 of 36 sectors, 5 clicks, 2 trigger presses.
 
 | Stick verdict | Worst check |
 |---|---|
 | PASS | all OK |
 | INCOMPLETE | not enough data; see TO REDO |
 | BORDERLINE | a borderline check |
-| CALIBRATE THEN RETEST | a constant offset |
+| CALIBRATE THEN RETEST | a constant offset, in the rest position and the landings alike. If only one shows it: BORDERLINE |
 | REPLACE | a failed check |
 
 The board model is decoded the way [dualshock-tools](https://github.com/dualshock-tools/dualshock-tools.github.io) does it (MIT). It shows `clone or unknown board` when the controller gives a short answer.
