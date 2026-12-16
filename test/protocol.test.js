@@ -1,0 +1,97 @@
+// The guided test end to end: a simulated user follows the prompts, then the marked recording is analysed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Protocol } from '../js/protocol.js';
+import { Recording } from '../js/recording.js';
+import { analyze, pickSteps, lastSession } from '../js/analysis.js';
+import { reportText } from '../js/report.js';
+import { STEPS, markerStep } from '../js/steps.js';
+import { robot } from './robot.js';
+import { rng } from './simulate.js';
+
+function bench(faults) {
+  const rec = new Recording(), log = [];
+  const p = new Protocol((type, id, m) => { log.push(`${type} ${id ?? ''}`.trim()); if (type === 'skipped') rec.skipped.push(m); });
+  const sample = robot(() => p.current(), faults, rng(7)); let t = 0;
+  const tick = (s = sample()) => { const m = p.feed(t, s); rec.push(t, s, m); t += 4; };
+  const until = (cond, limit = 400) => { for (let k = 0; k < limit * 250 && !cond(); k++) tick(); assert.ok(cond(), 'stuck at ' + JSON.stringify(p.current())); };
+  return { rec, p, log, tick, until, sample, finish: () => until(() => !p.running), seconds: () => t / 1000 };
+}
+
+const FAULTS = {
+  'healthy': [{}, 'PASS', 'PASS'],
+  'right jitter at rest': [{ right: { restJitter: 15 } }, 'PASS', 'REPLACE', 'rest'],
+  'left edge twitch': [{ left: { twitch: 15 } }, 'REPLACE', 'PASS', 'twitch'],
+  'left constant offset': [{ left: { offset: [-8, -3] } }, 'CALIBRATE THEN RETEST', 'PASS', 'landing'],
+  'right return slop': [{ right: { slop: 14 } }, 'PASS', 'REPLACE', 'landing'],
+  'L3 chatter': [{ left: { chatter: true } }, 'REPLACE', 'PASS', 'click'],
+  'left weak spot': [{ left: { weak: true } }, 'REPLACE', 'PASS', 'circle'],
+};
+for (const [name, [faults, left, right, culprit]] of Object.entries(FAULTS)) test('guided test: ' + name, () => {
+  const b = bench(faults); b.p.start(); b.finish();
+  const a = analyze(b.rec), text = reportText(a, {}, true);
+  assert.deepEqual([a.left.verdict, a.right.verdict], [left, right], text);
+  if (culprit) assert.ok(['FAIL', 'CALIBRATE'].includes((left !== 'PASS' ? a.left : a.right).checks[culprit].v), text);
+  assert.equal(a.markers, STEPS.length);
+  assert.deepEqual([a.buttons.v, a.l2.v, a.r2.v, a.touch.v], ['OK', 'OK', 'OK', 'OK'], text);
+  if (name === 'healthy') { assert.deepEqual(a.redo, []); assert.ok(b.seconds() < 240, `took ${b.seconds()} s`); }
+});
+
+test('landings come only from step B', () => {
+  const b = bench({}); b.p.start(); b.finish();
+  // Free play after the test: sloppy releases that must not count.
+  const free = robot(() => ({ id: 'B-left', prompt: 'LEFT stick: flick UP' }), { left: { slop: 20 } }, rng(3));
+  for (let k = 0; k < 5000; k++) b.tick(free());
+  const a = analyze(b.rec);
+  assert.equal(a.left.checks.landing.land.length, 8); assert.equal(a.left.verdict, 'PASS');
+});
+
+test('a skipped step is INCOMPLETE and says what to redo; redoing it completes the report', () => {
+  const b = bench({}); b.p.start();
+  b.until(() => b.p.current().id === 'B-left'); for (let k = 0; k < 600; k++) b.tick();
+  b.p.skip(); b.finish();
+  let a = analyze(b.rec);
+  assert.equal(a.left.verdict, 'INCOMPLETE'); assert.deepEqual(a.redo, ['B-left']); assert.match(reportText(a), /TO REDO: B-left/);
+  b.p.redo('B-left'); b.finish(); a = analyze(b.rec);
+  assert.equal(a.left.verdict, 'PASS'); assert.deepEqual(a.redo, []);
+});
+
+test('redo uses the last attempt, and a skipped redo keeps the good one', () => {
+  const b = bench({}); b.p.start(); b.finish();
+  b.p.redo('C-left'); for (let k = 0; k < 100; k++) b.tick(); b.p.skip();
+  assert.equal(b.p.running, false); assert.equal(analyze(b.rec).left.verdict, 'PASS');
+  const seg = () => pickSteps(b.rec, lastSession(b.rec)).get(4)[0], first = seg();
+  b.p.redo('C-left'); b.finish(); assert.ok(seg() > first);
+});
+
+test('redoing an earlier step in the middle of the test comes back to the current one', () => {
+  const b = bench({}); b.p.start(); b.until(() => b.p.current().id === 'D-left');
+  b.p.redo('A'); assert.equal(b.p.current().id, 'A');
+  b.until(() => b.p.current().id !== 'A'); assert.equal(b.p.current().id, 'D-left'); assert.equal(b.p.current().attempt, 2);
+  b.finish(); assert.equal(analyze(b.rec).left.verdict, 'PASS');
+});
+
+test('touching the controller during step A starts it again', () => {
+  const b = bench({}); b.p.start(); for (let k = 0; k < 1000; k++) b.tick();
+  b.tick({ v: [255, 128, 128, 128], b: [8, 0, 0, 0, 0], tp: [0, 0, 0] });
+  assert.equal(b.p.current().attempt, 2); b.finish();
+  assert.equal(analyze(b.rec).left.checks.rest.v, 'OK');
+});
+
+test('a wrong flick direction is asked again', () => {
+  const b = bench({}); b.p.start(['B-left']);
+  for (let k = 0; k < 340; k++) b.tick({ v: [k < 40 ? 0 : 128, 128, 128, 128], b: [8, 0, 0, 0, 0], tp: [0, 0, 0] });
+  assert.match(b.p.current().detail, /That was LEFT/);
+  assert.match(b.p.current().prompt, /flick RIGHT/); b.finish();
+});
+
+test('a trigger that does not return to zero fails', () => {
+  const b = bench({ l2Stuck: 9 }); b.p.start(); b.finish();
+  const a = analyze(b.rec); assert.equal(a.l2.v, 'FAIL'); assert.equal(a.r2.v, 'OK');
+});
+
+test('markers name the step of every sample', () => {
+  const b = bench({}); b.p.start(); b.finish();
+  const order = []; for (let k = 0; k < b.rec.n; k++) { const s = markerStep(b.rec.step[k]); if (s && order.at(-1) !== s.id) order.push(s.id); }
+  assert.deepEqual(order, STEPS.map(s => s.id));
+});
