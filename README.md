@@ -84,6 +84,8 @@ await ds4lab.report(3, "details")  // landings, hold times, wanted values
 (await ds4lab.exportSession(3, "csv")).slice(0, 2000)
 ```
 
+The Claude in Chrome JavaScript tool shows only the first 1000 characters or so of a result, and forgets variables between calls. The default report fits. For the others, read slices (`(await ds4lab.report(3, "details")).slice(1000, 2000)`), or press `details` and read the page text.
+
 `<pre id="report">` holds the same text. Reports never contain the equals sign, ampersand or question mark, because the Claude in Chrome tool blocks output that looks like a URL query. Every control has a stable `id` and `data-testid`: `connect`, `label`, `run-test`, `toggle`, `report`, `copy-report`, `details`, `skip-step`, `redo-step`, `end-test`, `step-A` and so on, `show-3`, `csv-3`, `json-3`, `delete-3`.
 
 ## Development

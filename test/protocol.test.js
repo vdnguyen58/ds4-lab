@@ -51,7 +51,7 @@ test('a skipped step is INCOMPLETE and says what to redo; redoing it completes t
   b.until(() => b.p.current().id === 'B-left'); for (let k = 0; k < 600; k++) b.tick();
   b.p.skip(); b.finish();
   let a = analyze(b.rec);
-  assert.equal(a.left.verdict, 'INCOMPLETE'); assert.deepEqual(a.redo, ['B-left']); assert.match(reportText(a), /TO REDO: B-left/);
+  assert.equal(a.left.verdict, 'INCOMPLETE'); assert.deepEqual(a.redo, ['B-left']); assert.match(reportText(a), /TO REDO: B-left/); assert.match(reportText(a, {}, true), /B-left \(left stick: 8 flicks/);
   b.p.redo('B-left'); b.finish(); a = analyze(b.rec);
   assert.equal(a.left.verdict, 'PASS'); assert.deepEqual(a.redo, []);
 });

@@ -33,6 +33,16 @@ test('the compact report has one line per check', () => {
   assert.ok(lines.length <= 18 && lines.every(l => l.length < 400), lines.join('\n'));
 });
 
+test('the compact report fits in the 1000 characters the browser tool shows', () => {
+  const meta = { id: 1234, label: 'a long label #14', device: { model: 'V2', pid: '09cc', bus: 'Bluetooth' } };
+  const both = { L: { restJitter: 15, twitch: 15, weak: true, chatter: true }, R: { restJitter: 15, twitch: 15, chatter: true } };
+  const slop = { L: { slop: 14, twitch: 15, weak: true, chatter: true }, R: { slop: 14, twitch: 15, chatter: true } };
+  const idle = new Recording(); for (let k = 0; k < 600; k++) idle.push(k * 4, { v: [128, 128, 128, 128], b: [8, 0, 0, 9, 9], tp: [0, 0, 0] });
+  for (const rec of [...Object.values(CASES).flatMap(([o]) => [simulate(o), simulate(o, { markers: true })]), simulate(both), simulate(slop), idle]) {
+    const s = reportText(analyze(rec), meta); assert.ok(s.length < 1000, `${s.length}\n${s}`);
+  }
+});
+
 test('a 30 minute recording does not break the analysis', () => {
   const rec = new Recording(), s = { v: [128, 128, 128, 128], b: [8, 0, 0, 0, 0], tp: [0, 0, 0] };
   for (let k = 0; k < 450000; k++) rec.push(k * 4, s);
