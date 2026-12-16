@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DS4 Lab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%232f6fde' stroke-width='4'/%3E%3Ccircle cx='20' cy='12' r='5' fill='%232f6fde'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header>
+  <h1>DS4 Lab</h1>
+  <p id="connection" data-testid="connection" role="status">Starting...</p>
+  <button id="connect" data-testid="connect">Connect controller</button>
+  <button id="large-text" data-testid="large-text" aria-pressed="false">Large text</button>
+</header>
+<p id="message" data-testid="message" role="alert" hidden></p>
+
+<main>
+  <section class="controls" aria-label="Recording">
+    <label for="label">Unit</label>
+    <input id="label" data-testid="label" placeholder="#14" autocomplete="off" maxlength="60">
+    <button id="run-test" data-testid="run-test" class="primary" disabled>Run full test</button>
+    <button id="toggle" data-testid="toggle" aria-pressed="false" disabled>Start collecting</button>
+    <p id="recording" data-testid="recording">Not collecting</p>
+  </section>
+
+  <section id="guide" data-testid="guide" aria-label="Guided test" hidden>
+    <p id="step-title" data-testid="step-title"></p>
+    <p id="step-prompt" data-testid="step-prompt" aria-live="polite"></p>
+    <p id="step-detail" data-testid="step-detail"></p>
+    <p id="step-countdown" data-testid="step-countdown"></p>
+    <progress id="step-progress" data-testid="step-progress" max="100" value="0"></progress>
+    <div class="row">
+      <button id="redo-step" data-testid="redo-step">Redo this step</button>
+      <button id="skip-step" data-testid="skip-step">Skip this step</button>
+      <button id="end-test" data-testid="end-test">End the test</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="steps-title">
+    <h2 id="steps-title">Steps <small>click one to do it again</small></h2>
+    <div id="steps" data-testid="steps" class="row"></div>
+  </section>
+
+  <section aria-labelledby="report-title">
+    <div class="bar">
+      <h2 id="report-title">Report</h2>
+      <button id="copy-report" data-testid="copy-report">Copy report</button>
+      <button id="details" data-testid="details" aria-pressed="false">Show details</button>
+    </div>
+    <pre id="report" data-testid="report" tabindex="0">No report yet.</pre>
+  </section>
+
+  <section aria-labelledby="live-title">
+    <h2 id="live-title">Live</h2>
+    <div class="live">
+      <figure>
+        <figcaption>Left stick</figcaption>
+        <div class="scopes"><canvas id="left-full"></canvas><canvas id="left-zoom"></canvas></div>
+        <p id="left-values" data-testid="left-values" class="values">-</p>
+      </figure>
+      <figure>
+        <figcaption>Right stick</figcaption>
+        <div class="scopes"><canvas id="right-full"></canvas><canvas id="right-zoom"></canvas></div>
+        <p id="right-values" data-testid="right-values" class="values">-</p>
+      </figure>
+      <div class="inputs">
+        <div class="trigger"><span>L2</span><meter id="l2" data-testid="l2" max="255" value="0"></meter><output id="l2-value" data-testid="l2-value">0</output></div>
+        <div class="trigger"><span>R2</span><meter id="r2" data-testid="r2" max="255" value="0"></meter><output id="r2-value" data-testid="r2-value">0</output></div>
+        <div id="buttons" data-testid="buttons"></div>
+        <canvas id="touch"></canvas>
+        <p id="touch-values" data-testid="touch-values" class="values">Touchpad: -</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="sessions-title">
+    <h2 id="sessions-title">Sessions <small>saved in this browser only</small></h2>
+    <ul id="sessions" data-testid="sessions"></ul>
+  </section>
+</main>
+</body>
+</html>

@@ -87,7 +87,7 @@ function buttons() {
     if (prev) for (const b of now) if (b in n && !prev.includes(b)) n[b]++;
     prev = now;
     const left = OTHERS.filter(b => n[b] < 3), got = OTHERS.reduce((a, b) => a + Math.min(3, n[b]), 0);
-    return { prompt: 'Press each button 3 times', detail: left.length ? 'Left: ' + left.map(b => `${b} ${3 - n[b]}`).join(', ') : 'Let go', progress: got / 42, done: !left.length && !now.length };
+    return { prompt: 'Press each button 3 times', detail: left.length ? 'Still needed: ' + left.map(b => `${b} ${3 - n[b]}`).join(', ') : 'Let go', progress: got / 42, done: !left.length && !now.length };
   };
 }
 
@@ -116,7 +116,7 @@ function touchpad() {
     if (f & 1) { if (x <= E.left) got.left = true; if (x >= E.right) got.right = true; if (y <= E.top) got.top = true; if (y >= E.bottom) got.bottom = true; }
     if ((f & 3) === 3) got['two fingers'] = true;
     const left = Object.keys(got).filter(k => !got[k]);
-    return { prompt: 'Touchpad: drag to all 4 edges, then 2 fingers', detail: left.length ? 'Left: ' + left.join(', ') : 'Let go', progress: 1 - left.length / 5, done: !left.length && !f };
+    return { prompt: 'Touchpad: drag to all 4 edges, then 2 fingers', detail: left.length ? 'Still needed: ' + left.join(', ') : 'Let go', progress: 1 - left.length / 5, done: !left.length && !f };
   };
 }
 

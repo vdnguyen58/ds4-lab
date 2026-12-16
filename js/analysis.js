@@ -233,7 +233,7 @@ const VERDICT = { FAIL: 'REPLACE', CALIBRATE: 'CALIBRATE THEN RETEST', BORDERLIN
 
 export function analyze(rec) {
   const all = lastSession(rec), n = all[1] - all[0];
-  if (n < 500) return { error: `Not enough data (${n} samples). Is the controller connected and collecting?`, samples: n };
+  if (n < 500) return { error: `Not enough data (${n} samples). Connect the controller and collect some more.`, samples: n };
   const sec = (rec.t[all[1] - 1] - rec.t[all[0]]) / 1000;
   const steps = pickSteps(rec, all), code = id => STEPS.find(s => s.id === id).code;
   // Segments of the given steps, or the whole session when none of them was recorded.
