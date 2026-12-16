@@ -1,0 +1,10 @@
+{
+  "name": "ds4-lab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DualShock 4 bench tester over WebHID",
+  "license": "MIT",
+  "type": "module",
+  "scripts": { "test": "node --test \"test/*.test.js\"" },
+  "engines": { "node": ">=22" }
+}
