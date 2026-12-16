@@ -3,8 +3,11 @@
 // This is a port of ds4-tester-v2.js (kept in test/reference). The thresholds were calibrated on real controllers:
 // do not change them without new bench data. test/parity.test.js checks every number against the original.
 //
-// The checks work on segments [from, to) of a recording. With step markers each check gets only its own step;
-// without them it gets the whole session and relies on the v2 heuristics.
+// The checks work on segments [from, to) of a recording. With step markers each check gets only its own step (rest gets
+// all the time the stick was not being tested); without them it gets the whole session and relies on the v2 heuristics.
+//
+// Changed from v2 after the first real unit (#4): rest needs 10 s instead of 3, uses the median range below 20 slices,
+// and also judges where the stick rests.
 
 import { STEPS } from './steps.js';
 
@@ -35,6 +38,20 @@ export function pickSteps(rec, [from, to]) {
   return new Map([...runs].map(([code, r]) => [code, r.seg]));
 }
 
+// Where one stick was not being tested: everything outside its own steps, without the first second of step A (the
+// controller has just been put down) and without step A attempts that were disturbed or skipped.
+export function quietSegments(rec, [from, to], side) {
+  const own = new Set(STEPS.filter(s => s.side === side).map(s => s.code)), skipped = new Set(rec.skipped || []), out = [];
+  for (let k = from; k < to;) {
+    const m = rec.step[k], code = m & 0xff; let a = k;
+    while (k < to && rec.step[k] === m) k++;
+    if (own.has(code) || (code === 1 && skipped.has(m))) continue;
+    if (code === 1) { const t0 = rec.t[a]; while (a < k && rec.t[a] < t0 + 1000) a++; }
+    if (out.length && out.at(-1)[1] === a) out.at(-1)[1] = k; else if (a < k) out.push([a, k]);
+  }
+  return out;
+}
+
 function stickData(rec, [from, to], off) {
   const n = to - from, X = new Uint8Array(n), Y = new Uint8Array(n), R = new Float64Array(n), T = rec.t.subarray(from, to);
   for (let k = 0; k < n; k++) {
@@ -48,10 +65,11 @@ const range = (V, a, b) => { let lo = 255, hi = 0; for (let k = a; k < b; k++) {
 
 // Rest jitter: windows near centre (r < 0.25), trimmed 300 ms at both ends, excluding 500 ms around this stick's own
 // L3/R3 clicks (the thumb moves the stick while clicking). Jitter is out-and-back spikes (4+ counts away and straight
-// back) per second, and the 90th-percentile range in 0.5 s slices. A thumb moves the stick smoothly; a bouncing wiper
+// back) per second, and the 90th-percentile range in 0.5 s slices (the median below 20 slices, where the 90th percentile
+// would be the worst slice and one bump would fail a stick). A thumb moves the stick smoothly; a bouncing wiper
 // flips back and forth.
 export function restCheck(rec, segs, off, clickMask) {
-  let samples = 0, spikes = 0; const slices = [];
+  let samples = 0, spikes = 0, sx = 0, sy = 0; const slices = [];
   for (const seg of segs) {
     const { X, Y, R, n } = stickData(rec, seg, off), near = new Uint8Array(n);
     for (let k = 0, filled = 0; k < n; k++) if (rec.b[(seg[0] + k) * 5 + 1] & clickMask) {
@@ -66,7 +84,7 @@ export function restCheck(rec, segs, off, clickMask) {
       const s = a + 75, e = k - 75;
       if (e - s < 250) continue;
       for (let q = s + 1; q < e - 1; q++) {
-        if (near[q]) continue; samples++;
+        if (near[q]) continue; samples++; sx += X[q]; sy += Y[q];
         for (const V of [X, Y]) { const d1 = V[q] - V[q - 1], d2 = V[q + 1] - V[q]; if (Math.abs(d1) >= 4 && Math.abs(d2) >= 4 && Math.sign(d1) !== Math.sign(d2) && Math.abs(V[q + 1] - V[q - 1]) <= 2) spikes++; }
       }
       for (let q = s; q + 125 <= e; q += 125) {
@@ -76,8 +94,20 @@ export function restCheck(rec, segs, off, clickMask) {
     }
   }
   slices.sort((p, q) => p - q);
-  const sec = samples / HZ, rate = samples ? spikes / sec : 0, p90 = slices.length ? slices[Math.floor(slices.length * 0.9)] : 0;
-  return { v: sec < 3 ? 'INSUFFICIENT' : (rate > 2 || p90 > 5) ? 'FAIL' : (rate > 0.3 || p90 > 3) ? 'BORDERLINE' : 'OK', sec, rate, p90 };
+  const n = slices.length, median = n < 20, sec = samples / HZ, rate = samples ? spikes / sec : 0;
+  const spread = n ? slices[Math.floor(n * (median ? 0.5 : 0.9))] : 0, at = samples ? [nv(sx / samples), nv(sy / samples)] : null;
+  const jitter = (rate > 2 || spread > 5) ? 'FAIL' : (rate > 0.3 || spread > 3) ? 'BORDERLINE' : 'OK';
+  return { v: sec < 10 ? 'INSUFFICIENT' : jitter, jitter, sec, rate, range: spread, slices: n, median, at };
+}
+
+// Where the stick rests, on the same scale as the landings (worst axis). Resting off centre in the same place as it
+// lands (within 0.03, the v2 limit for "the same spot") is centre calibration, not wear.
+export function restPosition(rest, landing) {
+  const off = rest.at ? Math.max(Math.abs(rest.at[0]), Math.abs(rest.at[1])) : 0;
+  const same = !!(rest.at && landing.mean) && Math.hypot(rest.at[0] - landing.mean[0], rest.at[1] - landing.mean[1]) <= 0.03;
+  rest.position = off <= 0.05 ? 'OK' : same ? 'CALIBRATE' : off <= 0.10 ? 'BORDERLINE' : 'FAIL';
+  if (rest.v !== 'INSUFFICIENT' && RANK[rest.position] > RANK[rest.v]) rest.v = rest.position;
+  return rest;
 }
 
 // Landings after release: median from 150 ms after dropping below 0.2, steady within 3 counts for 200 ms or more.
@@ -195,24 +225,27 @@ export function buttonCheck(rec, [from, to]) {
 
 // Return to zero is judged on long windows after a release, because a finger resting on the trigger reads 1-20:
 // the trigger must read exactly 0 for 98% or more of a window of 2 s or more, at least once.
-// seg holds the presses. offSeg is the "fingers off" step; without it the windows come from seg itself, as in v2.
+// seg holds the presses: the whole session, because one full press anywhere shows that the trigger reaches the end.
+// offSeg is the "fingers off" step; without it the windows come from seg too, as in v2.
 export function triggerCheck(rec, seg, o, offSeg = null) {
-  let max = 0, presses = 0, clean = 0, stuck = 0, longest = 0, cur = 0;
+  const peaks = []; let max = 0, clean = 0, stuck = 0, longest = 0, cur = 0;
   const at = j => rec.b[j * 5 + o], [from, to] = seg;
   const judge = (a, b) => {
     if (b - a < 500) return;
     let zero = 0, min = 255; for (let j = a; j < b; j++) { const x = at(j); if (x === 0) zero++; if (x < min) min = x; }
     if (zero / (b - a) >= 0.98) clean++; if (min > 5) stuck++;
   };
-  for (const [a, b] of offSeg ? [seg, offSeg] : [seg]) { cur = 0; for (let j = a; j < b; j++) { const x = at(j); if (x > max) max = x; if (x === 0) { cur++; if (cur > longest) longest = cur; } else cur = 0; } }
+  for (let j = from; j < to; j++) { const x = at(j); if (x > max) max = x; if (x === 0) { cur++; if (cur > longest) longest = cur; } else cur = 0; }
   for (let k = from; k < to;) {
-    while (k < to && at(k) < 200) k++; if (k >= to) break; presses++;
-    while (k < to && at(k) > 20) k++;
+    while (k < to && at(k) < 200) k++; if (k >= to) break;
+    let peak = 0; while (k < to && at(k) > 20) peak = Math.max(peak, at(k++));
+    peaks.push(peak);
     const a = k; while (k < to && at(k) <= 20) k++;
     if (!offSeg) judge(a + 75, k);
   }
   if (offSeg) judge(offSeg[0] + 75, offSeg[1]);
-  return { v: presses < 2 ? 'INSUFFICIENT' : max < 250 ? 'FAIL' : clean > 0 ? 'OK' : stuck > 0 ? 'FAIL' : 'CHECK', max, presses, clean, stuck, zeroSec: longest / HZ };
+  const presses = peaks.length;
+  return { v: presses < 2 ? 'INSUFFICIENT' : max < 250 ? 'FAIL' : clean > 0 ? 'OK' : stuck > 0 ? 'FAIL' : 'CHECK', max, presses, peaks, clean, stuck, zeroSec: longest / HZ };
 }
 
 export const TOUCH_EDGES = { left: 100, right: 1800, top: 100, bottom: 840 }; // v2 limits, of 0-1919 and 0-942
@@ -243,17 +276,18 @@ export function analyze(rec) {
   const stick = (side, off, mask) => {
     const edge = use(`C-${side}`, `D-${side}`);
     const checks = {
-      rest: restCheck(rec, use('A'), off, mask), landing: landingCheck(rec, use(`B-${side}`), off),
+      rest: restCheck(rec, quietSegments(rec, all, side), off, mask), landing: landingCheck(rec, use(`B-${side}`), off),
       twitch: twitchCheck(rec, edge, off), circle: circleCheck(rec, edge, off), click: clickCheck(rec, use(`E-${side}`), mask),
     };
+    restPosition(checks.rest, checks.landing);
     const from = { rest: 'A', landing: `B-${side}`, twitch: `D-${side}`, circle: `C-${side}`, click: `E-${side}` };
     for (const c in checks) if (checks[c].v === 'INSUFFICIENT') redo.add(from[c]);
     const worst = Object.values(checks).reduce((a, c) => RANK[c.v] > RANK[a] ? c.v : a, 'OK');
     return { verdict: VERDICT[worst], checks };
   };
   const left = stick('left', 0, 0x40), right = stick('right', 2, 0x80);
-  const buttons = buttonCheck(rec, all), press = steps.get(code('F-triggers')), off = press && steps.get(code('F-release'));
-  const l2 = triggerCheck(rec, press || all, 3, off), r2 = triggerCheck(rec, press || all, 4, off), touch = touchCheck(rec, use('G')[0]);
+  const buttons = buttonCheck(rec, all), off = steps.get(code('F-release'));
+  const l2 = triggerCheck(rec, all, 3, off), r2 = triggerCheck(rec, all, 4, off), touch = touchCheck(rec, use('G')[0]);
   if (buttons.missing.length) redo.add('F-buttons');
   for (const t of [l2, r2]) { if (t.v === 'INSUFFICIENT') redo.add('F-triggers'); if (t.v === 'CHECK') redo.add('F-release'); }
   if (touch.v !== 'OK') redo.add('G');

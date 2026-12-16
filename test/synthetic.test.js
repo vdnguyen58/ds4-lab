@@ -13,7 +13,7 @@ for (const markers of [false, true]) for (const [name, [opts, left, right, culpr
     const bad = left !== 'PASS' ? a.left : a.right;
     if (culprit) for (const [c, r] of Object.entries(bad.checks)) {
       if (c === culprit) assert.ok(['FAIL', 'CALIBRATE'].includes(r.v), `${c} must be the failing check`);
-      else assert.ok(['OK', 'INSUFFICIENT'].includes(r.v), `${c} must not fail too`);
+      else if (!(c === 'rest' && culprit === 'landing')) assert.ok(['OK', 'INSUFFICIENT'].includes(r.v), `${c} must not fail too`); // a stick that lands off centre also rests there
     }
   });
 }
@@ -34,7 +34,7 @@ test('the compact report has one line per check', () => {
 });
 
 test('the compact report fits in the 1000 characters the browser tool shows', () => {
-  const meta = { id: 1234, label: 'a long label #14', device: { model: 'V2', pid: '09cc', bus: 'Bluetooth' } };
+  const meta = { id: 1234, label: 'a long label #14', device: { model: 'V2', board: 'unknown board (hw 7500)', pid: '09cc', bus: 'Bluetooth' } };
   const both = { L: { restJitter: 15, twitch: 15, weak: true, chatter: true }, R: { restJitter: 15, twitch: 15, chatter: true } };
   const slop = { L: { slop: 14, twitch: 15, weak: true, chatter: true }, R: { slop: 14, twitch: 15, chatter: true } };
   const idle = new Recording(); for (let k = 0; k < 600; k++) idle.push(k * 4, { v: [128, 128, 128, 128], b: [8, 0, 0, 9, 9], tp: [0, 0, 0] });

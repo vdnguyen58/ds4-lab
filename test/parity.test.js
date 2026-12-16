@@ -25,7 +25,8 @@ function compare(rec) {
   for (const [off, mask] of [[0, 0x40], [2, 0x80]]) {
     const o = plain(S.stick(idx, off, mask)), seg = [all];
     const rest = A.restCheck(rec, seg, off, mask), land = A.landingCheck(rec, seg, off), tw = A.twitchCheck(rec, seg, off), ci = A.circleCheck(rec, seg, off), cl = A.clickCheck(rec, seg, mask);
-    assert.deepEqual([rest.v, rest.sec, rest.rate, rest.p90], [o.restV, o.restSec, o.restSpikeRate, o.restP90], 'rest');
+    assert.deepEqual([rest.sec, rest.rate], [o.restSec, o.restSpikeRate], 'rest');
+    if (!rest.median) assert.deepEqual([rest.jitter, rest.range], [o.restV, o.restP90], 'rest range'); // below 20 slices the port uses the median on purpose
     assert.deepEqual(plain([land.v, land.pushes, land.land, land.worst, land.mean, land.spread, land.offset]), plain([o.landV, o.pushes, o.land, o.worst, o.mean, o.spread, o.offset]), 'landing');
     assert.deepEqual([tw.v, tw.sec, tw.spikes, tw.rate, tw.dirs], [o.twitchV, o.pushedSec, o.spikes, o.spikeRate, o.spikeDirs], 'twitch');
     assert.equal(ci.v, o.circV, 'circle');
@@ -37,7 +38,7 @@ function compare(rec) {
   assert.deepEqual([b.count, b.missing], [ob.cnt, ob.missing], 'buttons');
   for (const o of [3, 4]) {
     const x = A.triggerCheck(rec, all, o), y = plain(S.trigger(idx, o));
-    assert.deepEqual([x.v, x.max, x.presses, x.clean, x.stuck, x.zeroSec], [y.v.split(' ')[0], y.max, y.presses, y.cleanWin, y.stuckWin, y.longest0], 'trigger');
+    assert.deepEqual([x.v, x.max, x.peaks.length, x.clean, x.stuck, x.zeroSec], [y.v.split(' ')[0], y.max, y.presses, y.cleanWin, y.stuckWin, y.longest0], 'trigger');
   }
   const x = A.touchCheck(rec, all), y = plain(S.touch(idx));
   assert.deepEqual([x.v, x.touches, x.two], [y.v, y.touches, y.two], 'touch');
