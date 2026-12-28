@@ -45,18 +45,18 @@ Backlog: trigger resistance, rumble, speaker, microphone, lights, headphone jack
 Every sample carries a marker with its step. A check uses its own step when that was recorded, and the whole session otherwise. Three checks look wider:
 
 - **Rest position** and **rest jitter** use every quiet window: 2 s or more near centre, outside that stick's own steps, without the first second. A window is split where a thumb moves the stick by more than 8 counts within a second.
-- **Heavy drift:** a stick that reads 25% or more off centre during step A fails at once. Its flick step is left out, because it has no centre to return to.
+- **Far off centre:** a stick that reads 25% or more off centre during step A is CALIBRATE when it holds still there (3 counts or less) and is at most 0.30 off on either axis. Otherwise it fails, and its flick step is left out.
 - **Buttons** and the **trigger presses** count in the whole session: one full press anywhere shows that the trigger gets there.
 
 ## Thresholds
 
-Calibrated on real controllers; the tests compare the numbers with the original tester in `test/reference`. The rest checks are additions, with first estimates from three real DS4 sessions (`test/fixtures`, which also has a worn and a healthy DS5): their limits are the constants at the top of `js/analysis.js`. Counts are raw stick values (0-255); radii are 0 at centre and 1.0 at full deflection.
+Calibrated on real controllers; the tests compare the numbers with the original tester in `test/reference`. The rest checks are additions, with first estimates from real DS4 sessions (`test/fixtures`, which also has a worn and a healthy DS5): their limits are the constants at the top of `js/analysis.js`. Counts are raw stick values (0-255); radii are 0 at centre and 1.0 at full deflection.
 
 | Check | OK | BORDERLINE | FAIL |
 |---|---|---|---|
 | Rest jitter: out-and-back spikes per s | 0.3 or less | 2 or less | more than 2 |
 | Rest jitter: range, 90th percentile of 0.5 s slices (median below 20 slices) | 3 counts or less | 5 or less | more than 5 |
-| Rest position: furthest window from centre, worst axis | 0.05 or less | 0.10 or less | more than 0.10 |
+| Rest position: furthest window from centre, worst axis | 0.05 or less | 0.10 or less | more than 0.10, unless CALIBRATE |
 | Rest position: spread between windows, worst axis | 0.04 or less | 0.08 or less | more than 0.08 |
 | Landing: worst distance from centre on one axis | 0.05 or less | 0.10 or less | more than 0.10 |
 | Edge twitch: spikes per s while pushed out | 0.5 or less | 3 or less | more than 3 |
@@ -64,7 +64,7 @@ Calibrated on real controllers; the tests compare the numbers with the original 
 | L3, R3: chatter edges | 0 | 1 | 2 or more |
 | L2, R2 | a press reaches 250, and it returns to exactly 0 | | no press reaches 250, or it stays above 5 |
 
-- **CALIBRATE:** the stick lands off centre, but in the same spot from every direction (mean more than 0.04 away, spread 0.03 or less). For the rest position: more than 0.05 from centre, spread 0.03 or less. That is centre calibration, not wear.
+- **CALIBRATE:** the stick lands off centre, but in the same spot from every direction (mean more than 0.04 away, spread 0.03 or less). For the rest position: more than 0.05 and up to 0.30 from centre, spread 0.03 or less; beyond 0.30 it fails, check that the module is seated. Landings are timed from the stick's own rest spot, but reported from absolute centre. That is centre calibration, not wear.
 - **Worn centring:** the stick comes to rest in a different place after each use. Calibration cannot fix that.
 - **Press force varies:** some trigger presses reached 250 and some did not. Not a fail.
 - **Square-ish output** (diagonals more than 1.15 times the cardinals) is normal for many new sticks and does not fail.

@@ -120,3 +120,10 @@ test('letting go within 8 s records a normal step A', () => {
   for (let k = 0; k < 1000; k++) b.tick({ v: [255, 128, 128, 128], b: [8, 0, 0, 0, 0], tp: [0, 0, 0] });
   b.finish(); assert.equal(analyze(b.rec).left.verdict, 'PASS');
 });
+
+for (const offset of [[-18, 18], [36, 0]]) test(`guided test: a steady stick resting at ${offset} does its flicks and needs calibration`, () => {
+  const b = bench({ right: { offset } }); b.p.start(); b.finish();
+  const a = analyze(b.rec), text = reportText(a);
+  assert.equal(b.p.outcome['B-right'], 'done'); assert.deepEqual([a.left.verdict, a.right.verdict], ['PASS', 'CALIBRATE THEN RETEST'], text);
+  assert.equal(a.right.checks.landing.land.length, 8); assert.deepEqual(a.redo, []); assert.ok(text.length < 1000);
+});

@@ -18,14 +18,15 @@ export const REST_POSITION = {
   worstOk: 0.05, worstFail: 0.10,       // furthest window from centre, worst axis
   spreadOk: 0.04, spreadFail: 0.08,     // how far apart the windows are, worst axis. Between #4 left (0.071, judged not
                                         // a fail) and the least bad worn stick, #4 right (0.094)
-  spreadCalibrate: 0.03,                // off centre, but always in the same place
+  spreadCalibrate: 0.03,                // off centre, but always in the same place: the stored centre is wrong, not the stick
+  worstCalibrate: 0.30,                 // further off than this is not a stored centre: the module may not be seated
+  steadyCounts: 3,                      // a stick that holds this still during hands off has a rest spot
   agree: 0.03,                          // average rest and average landing count as the same place
   minWindows: 3, minSec: 20,
 };
 export const REST_JITTER = { rateOk: 0.3, rateFail: 2, rangeOk: 3, rangeFail: 5, p90Slices: 20, minSec: 10 };
 
 export const nv = c => (c - 128) / 127;
-export const median = a => med(a);
 const med = a => { const s = Array.from(a).sort((p, q) => p - q); return s[s.length >> 1]; };
 const DIRS = ['R', 'UR', 'U', 'UL', 'L', 'DL', 'D', 'DR'];
 export const dirOf = (x, y) => DIRS[((Math.round(Math.atan2(-y, x) * 4 / Math.PI) % 8) + 8) % 8];
@@ -69,9 +70,10 @@ function stillParts(rec, a, b, off) {
 }
 
 // Where a stick was left alone: 2 s or more near centre, outside this stick's own steps, without the first second.
-export function quietWindows(rec, [from, to], side, off) {
+// home: the rest spot of a stick that sits too far off centre to be near it; quiet there counts too.
+export function quietWindows(rec, [from, to], side, off, home = [0, 0]) {
   const own = new Set(STEPS.filter(s => s.side === side).map(s => s.code)), out = [];
-  const quiet = j => !own.has(rec.step[j] & 0xff) && Math.hypot(nv(rec.v[j * 4 + off]), nv(rec.v[j * 4 + off + 1])) < QUIET.radius;
+  const quiet = j => { const x = nv(rec.v[j * 4 + off]), y = nv(rec.v[j * 4 + off + 1]); return !own.has(rec.step[j] & 0xff) && (Math.hypot(x, y) < QUIET.radius || Math.hypot(x - home[0], y - home[1]) < QUIET.radius); };
   for (let k = from; k < to;) {
     while (k < to && !quiet(k)) k++;
     const a = k; while (k < to && quiet(k)) k++;
@@ -84,7 +86,8 @@ export function quietWindows(rec, [from, to], side, off) {
   return out;
 }
 
-// Rest position: a healthy stick comes back to the same place, near centre, every time it is left alone.
+// Rest position: a healthy stick comes back to the same place, near centre, every time it is left alone. Always the same
+// place but off centre is a wrong stored centre (a new module, for example), however far off, up to worstCalibrate.
 export function positionCheck(windows) {
   const L = REST_POSITION, sec = windows.reduce((a, w) => a + w.sec, 0), r = { v: 'INSUFFICIENT', sec, windows };
   if (windows.length < L.minWindows || sec < L.minSec) return r;
@@ -93,24 +96,35 @@ export function positionCheck(windows) {
   r.worst = Math.max(...windows.map(w => Math.max(Math.abs(w.x), Math.abs(w.y))));
   r.spread = Math.max(x, y); r.axis = x >= y ? 'X' : 'Y'; r.mean = [avg('x'), avg('y')];
   r.worn = r.spread > L.spreadFail;
-  r.v = r.worn || r.worst > L.worstFail ? 'FAIL'
+  const same = r.spread <= L.spreadCalibrate;
+  r.unseated = same && r.worst > L.worstCalibrate;
+  r.v = r.worn || r.unseated || (r.worst > L.worstFail && !same) ? 'FAIL'
     : r.worst <= L.worstOk ? (r.spread <= L.spreadOk ? 'OK' : 'BORDERLINE')
-    : r.spread <= L.spreadCalibrate ? 'CALIBRATE' : 'BORDERLINE';
+    : same ? 'CALIBRATE' : 'BORDERLINE';
   return r;
 }
 
-// How far off centre the stick reads during "hands off", when that is too far to count as a quiet window at all.
-export function driftCheck(rec, seg, off) {
-  if (!seg || seg[1] - seg[0] < 4 * HZ) return 0;
-  const r = []; for (let j = seg[0]; j < seg[1]; j++) r.push(Math.hypot(nv(rec.v[j * 4 + off]), nv(rec.v[j * 4 + off + 1])));
-  const m = med(r); return m >= QUIET.radius ? m : 0;
+// Where a stick is during "hands off", from its raw x and y values. off: too far from centre to count as quiet at all.
+// steady: it holds still there. canFlick: it has a rest spot that the flicks can be measured from.
+export function restSpot(X, Y) {
+  const L = REST_POSITION, x = nv(med(X)), y = nv(med(Y)), radius = med(Array.from(X, (v, i) => Math.hypot(nv(v), nv(Y[i]))));
+  const steady = Math.max(range(X, 0, X.length), range(Y, 0, Y.length)) <= L.steadyCounts, off = radius >= QUIET.radius, worst = Math.max(Math.abs(x), Math.abs(y));
+  return { x, y, radius, worst, steady, off, canFlick: !off || (steady && worst <= L.worstCalibrate) };
 }
 
-function stickData(rec, [from, to], off) {
+// The rest spot of step A when it is too far off centre to be quiet, else null.
+export function driftCheck(rec, seg, off) {
+  if (!seg || seg[1] - seg[0] < 4 * HZ) return null;
+  const { X, Y } = stickData(rec, seg, off), spot = restSpot(X, Y);
+  return spot.off ? spot : null;
+}
+
+// R: distance from absolute centre, or from the stick's own rest centre if that is nearer.
+function stickData(rec, [from, to], off, centre = [0, 0]) {
   const n = to - from, X = new Uint8Array(n), Y = new Uint8Array(n), R = new Float64Array(n), T = rec.t.subarray(from, to);
   for (let k = 0; k < n; k++) {
     X[k] = rec.v[(from + k) * 4 + off]; Y[k] = rec.v[(from + k) * 4 + off + 1];
-    R[k] = Math.hypot(nv(X[k]), nv(Y[k]));
+    const x = nv(X[k]), y = nv(Y[k]); R[k] = Math.min(Math.hypot(x, y), Math.hypot(x - centre[0], y - centre[1]));
   }
   return { X, Y, R, T, n };
 }
@@ -144,10 +158,13 @@ export function jitterCheck(rec, segs, off, clickMask) {
 }
 
 // Landings after release: median from 150 ms after dropping below 0.2, steady within 3 counts for 200 ms or more.
-export function landingCheck(rec, segs, off) {
+// Push and release are measured from the stick's own rest centre: one that rests 0.2 off would never look released.
+// Absolute centre counts too, so a stick that rests in one place and lands in another is still measured.
+// The landing positions themselves are from absolute centre, so worst and mean show the offset.
+export function landingCheck(rec, segs, off, centre = [0, 0]) {
   const land = []; let pushes = 0;
   for (const seg of segs) {
-    const { X, Y, R, T, n } = stickData(rec, seg, off); let k = 0;
+    const { X, Y, R, T, n } = stickData(rec, seg, off, centre); let k = 0;
     while (k < n) {
       while (k < n && R[k] <= 0.5) k++; if (k >= n) break;
       let pk = k; pushes++;
@@ -320,15 +337,20 @@ export function analyze(rec) {
   const redo = new Set();
 
   const stick = (side, off, mask) => {
-    const edge = use(`C-${side}`, `D-${side}`), windows = quietWindows(rec, all, side, off);
+    const drift = driftCheck(rec, steps.get(code('A')), off), home = drift?.steady ? [drift.x, drift.y] : [0, 0];
+    const edge = use(`C-${side}`, `D-${side}`), windows = quietWindows(rec, all, side, off, home), position = positionCheck(windows);
+    if (drift) {
+      position.drift = drift.radius;
+      if (!drift.steady) position.v = 'FAIL';
+      else if (position.v === 'INSUFFICIENT') { position.unseated = drift.worst > REST_POSITION.worstCalibrate; position.v = position.unseated ? 'FAIL' : 'CALIBRATE'; position.mean = home; }
+    }
+    const centre = position.spread <= REST_POSITION.spreadCalibrate || (position.spread === undefined && position.v === 'CALIBRATE') ? position.mean : [0, 0];
     const checks = {
-      position: positionCheck(windows), rest: jitterCheck(rec, windows.map(w => [w.from, Math.max(w.from, w.to - 75)]), off, mask), landing: landingCheck(rec, use(`B-${side}`), off),
+      position, rest: jitterCheck(rec, windows.map(w => [w.from, Math.max(w.from, w.to - 75)]), off, mask), landing: landingCheck(rec, use(`B-${side}`), off, centre),
       twitch: twitchCheck(rec, edge, off), circle: circleCheck(rec, edge, off), click: clickCheck(rec, use(`E-${side}`), mask),
     };
-    const drift = driftCheck(rec, steps.get(code('A')), off);
-    if (drift) Object.assign(checks.position, { v: 'FAIL', drift });
     const from = { position: 'A', rest: 'A', landing: `B-${side}`, twitch: `D-${side}`, circle: `C-${side}`, click: `E-${side}` };
-    for (const c in checks) if (checks[c].v === 'INSUFFICIENT' && !(drift && (c === 'rest' || c === 'landing'))) redo.add(from[c]);
+    for (const c in checks) if (checks[c].v === 'INSUFFICIENT' && !(drift && position.v === 'FAIL' && (c === 'rest' || c === 'landing'))) redo.add(from[c]);
     if (checks.position.v === 'INSUFFICIENT') redo.add(`B-${side}`); // a new window needs the stick to be used in between
     const offset = offsetVerdict(checks.position, checks.landing);
     const worst = Object.values(checks).map(c => c.v === 'CALIBRATE' ? offset : c.v).reduce((a, v) => RANK[v] > RANK[a] ? v : a, 'OK');

@@ -45,8 +45,10 @@ test('rest position verdicts', () => {
   assert.deepEqual(position([6, 0], [6, 0], [2, 0]), ['OK', false]);               // worst 0.047, spread 0.031
   assert.deepEqual(position([3, 0], [-3, 0], [0, 0]), ['BORDERLINE', false]);      // spread 0.047
   assert.deepEqual(position([6, 0], [-5, 0], [0, 0]), ['FAIL', true]);             // spread 0.087, each within 0.05
-  assert.deepEqual(position([0, 14], [0, 13], [0, 14]), ['FAIL', false]);          // 0.110 from centre, always there
+  assert.deepEqual(position([0, 14], [0, 13], [0, 14]), ['CALIBRATE', false]);     // 0.110 from centre, always there
   assert.deepEqual(position([-11, -8], [-11, -7], [-10, -8]), ['CALIBRATE', false]);
+  assert.deepEqual(position([-18, 18], [-18, 17], [-17, 18]), ['CALIBRATE', false]); // 0.142 on both axes, as #4 session 8
+  assert.deepEqual(position([14, 0], [9, 0], [14, 0]), ['FAIL', false]);           // 0.110 from centre, spread 0.039
   assert.deepEqual(position([-11, 0], [-6, 0], [-8, 0]), ['BORDERLINE', false]);   // off centre, spread 0.039
 });
 test('rest position needs 3 windows and 20 s', () => {
@@ -89,4 +91,22 @@ test('triggers list every press and fail only when none reaches 250', () => {
   const some = presses(213, 221, 250, 254, 244), none = presses(213, 221, 249), all = presses(255, 250, 255);
   assert.deepEqual(some.r2.peaks, [213, 221, 250, 254, 244]); assert.match(reportText(some), /R2: OK \| presses 213 221 250 254 244 \(press force varies\) \| back to 0 for 3\.1 s/);
   assert.equal(none.r2.v, 'FAIL'); assert.equal(none.r2.varies, false); assert.equal(all.r2.v, 'OK'); assert.doesNotMatch(reportText(all), /varies/);
+});
+
+// A whole session that rests and lands at one place, with step A.
+const session = (at, land = at) => flicks(record([[5, 1, at], ...enough(at)]), land);
+test('a steady stick far off centre is CALIBRATE up to 0.30, then the module is not seated', () => {
+  for (const at of [[-18, 18], [35, 0], [38, 0], [-30, 30]]) {
+    const a = analyze(session(at)), c = a.left.checks, text = reportText(a, {}, true);
+    assert.deepEqual([...other(a.left), a.left.verdict], ['CALIBRATE', 'CALIBRATE', 'CALIBRATE THEN RETEST'], text);
+    assert.equal(c.landing.land.length, 8); assert.ok(c.landing.spread <= 0.01); assert.ok(Math.abs(c.landing.mean[0] - at[0] / 127) < 0.001);
+  }
+  const a = analyze(session([39, 0])); assert.equal(a.left.verdict, 'REPLACE'); assert.match(reportText(a), /check the module is seated/); // 0.307
+});
+test('far off centre and not steady fails', () => {
+  const rec = session([38, 0]); for (let k = 0; k < 1250; k += 50) rec.v[k * 4] += 4;
+  assert.equal(analyze(rec).left.checks.position.v, 'FAIL');
+});
+test('steady in step A, but at rest elsewhere later: worn', () => {
+  const s = left(flicks(record([[5, 1, [38, 0]], ...enough(STILL)]), STILL)); assert.deepEqual([s.checks.position.v, s.checks.position.worn], ['FAIL', true]);
 });

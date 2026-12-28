@@ -2,7 +2,7 @@
 // and countdowns run on the controller's own timestamps and keep working when the tab is in the background.
 
 import { STEPS, stepById, marker } from './steps.js';
-import { nv, dirOf, pressed, buttonsOf, TOUCH, QUIET, median } from './analysis.js';
+import { nv, dirOf, pressed, buttonsOf, TOUCH, restSpot } from './analysis.js';
 
 const radius = (s, off) => Math.hypot(nv(s.v[off]), nv(s.v[off + 1]));
 const untouched = s => !pressed(s.b).length && s.b[3] <= 20 && s.b[4] <= 20 && radius(s, 0) < 0.25 && radius(s, 2) < 0.25;
@@ -40,10 +40,11 @@ function handsOff(family, attempt = 0) {
 }
 
 const FLICKS = [['R', 'RIGHT'], ['UR', 'UP-RIGHT'], ['U', 'UP'], ['UL', 'UP-LEFT'], ['L', 'LEFT'], ['DL', 'DOWN-LEFT'], ['D', 'DOWN'], ['DR', 'DOWN-RIGHT']];
-function flicks(off, name) {
+// home: where the stick rests. Near there counts as let go, just like near centre.
+function flicks(off, name, home = [0, 0]) {
   let i = 0, phase = 'push', since = 0, peak = 0, dir = '', note = '';
   return (t, s) => {
-    const r = radius(s, off);
+    const r = Math.min(radius(s, off), Math.hypot(nv(s.v[off]) - home[0], nv(s.v[off + 1]) - home[1]));
     if (phase !== 'out' && r > 0.5) { if (phase === 'pause') note = 'Wait a full second after letting go. '; phase = 'out'; peak = 0; }
     if (phase === 'out') {
       if (r > peak) { peak = r; dir = dirOf(nv(s.v[off]), nv(s.v[off + 1])); }
@@ -137,7 +138,7 @@ function touchpad(family) {
 }
 
 const RUNNERS = {
-  A: handsOff, 'B-left': () => flicks(0, 'LEFT stick'), 'B-right': () => flicks(2, 'RIGHT stick'),
+  A: handsOff, 'B-left': (f, a, spots) => flicks(0, 'LEFT stick', spots.left), 'B-right': (f, a, spots) => flicks(2, 'RIGHT stick', spots.right),
   'C-left': () => circles(0, 'LEFT stick'), 'C-right': () => circles(2, 'RIGHT stick'),
   'D-left': () => sweeps(0, 'LEFT stick'), 'D-right': () => sweeps(2, 'RIGHT stick'),
   'E-left': () => clicks(0x40, 'L3'), 'E-right': () => clicks(0x80, 'R3'),
@@ -149,7 +150,7 @@ export class Protocol {
   constructor(onEvent = () => {}) { this.onEvent = onEvent; this.family = 'ds4'; this.reset(); }
 
   // Forget everything, for a new recording.
-  reset() { this.queue = []; this.step = null; this.attempts = {}; this.outcome = {}; this.view = null; this.rest = []; this.drifts = {}; }
+  reset() { this.queue = []; this.step = null; this.attempts = {}; this.outcome = {}; this.view = null; this.rest = []; this.drifts = {}; this.spots = {}; }
 
   get running() { return !!this.step; }
   get marker() { return this.step ? marker(this.step.code, this.attempts[this.step.id]) : 0; }
@@ -158,7 +159,7 @@ export class Protocol {
 
   next() {
     let id = this.queue.shift();
-    // A stick that rests far off centre has already failed, and nobody can flick it "back to centre".
+    // A stick that is far off centre and has no steady rest spot has already failed, and has nothing to flick back to.
     while (id?.startsWith('B-') && this.drifts[id.slice(2)]) { this.outcome[id] = 'skipped'; id = this.queue.shift(); }
     if (!id) { this.step = null; this.view = null; this.onEvent('finished'); return; }
     this.begin(id);
@@ -168,7 +169,7 @@ export class Protocol {
     this.step = stepById(id);
     this.attempts[id] = (this.attempts[id] ?? -1) + 1;
     if (id === 'A') this.rest = [];
-    this.run = RUNNERS[id](this.family, this.attempts[id]);
+    this.run = RUNNERS[id](this.family, this.attempts[id], this.spots);
     this.view = { prompt: this.step.title, detail: '', progress: 0 };
     this.onEvent(type, id, this.marker);
   }
@@ -178,8 +179,11 @@ export class Protocol {
     const id = this.step.id, m = this.marker, v = this.run(t, s);
     if (v.restart) { this.onEvent('skipped', id, m); this.begin(id, 'restart'); this.view.prompt = v.prompt; return 0; }
     this.view = v;
-    if (id === 'A' && v.mark !== false) this.rest.push([radius(s, 0), radius(s, 2)]);
-    if (id === 'A' && v.done) ['left', 'right'].forEach((side, i) => { this.drifts[side] = median(this.rest.map(r => r[i])) >= QUIET.radius; });
+    if (id === 'A' && v.mark !== false) this.rest.push(s.v);
+    if (id === 'A' && v.done) for (const [side, off] of [['left', 0], ['right', 2]]) {
+      const spot = restSpot(this.rest.map(v => v[off]), this.rest.map(v => v[off + 1]));
+      this.drifts[side] = !spot.canFlick; this.spots[side] = spot.steady ? [spot.x, spot.y] : undefined;
+    }
     if (v.done) { this.outcome[id] = 'done'; this.onEvent('done', id, m); this.next(); }
     return v.mark === false ? 0 : m;
   }

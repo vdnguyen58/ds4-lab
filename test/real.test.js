@@ -34,6 +34,17 @@ test('#4 session 2: the right stick is worn, the left one and R2 are fine', () =
   assert.equal(l.v, 'OK'); near(Math.min(...l.windows.map(w => w.x)), 0.02); near(Math.max(...l.windows.map(w => w.x)), 0.045);
   assert.equal(a.r2.v, 'OK'); assert.deepEqual(a.r2.peaks, [213, 221, 250, 254, 244]); assert.ok(a.r2.varies);
 });
+test('#4 session 8: a new right stick with the old centre stored needs calibration, not another stick', () => {
+  const a = review('ds4-4-session-8'), { position, landing } = a.right.checks;
+  assert.equal(a.right.verdict, 'CALIBRATE THEN RETEST'); assert.equal(position.v, 'CALIBRATE'); near(position.mean[0], -0.14); near(position.mean[1], 0.14); near(position.spread, 0.008, 0.001);
+  assert.equal(landing.land.length, 8); assert.equal(landing.pushes, 8); assert.ok(landing.spread <= 0.01); near(landing.worst, 0.142);
+  assert.ok(!a.redo.includes('B-right')); assert.notEqual(a.left.verdict, 'REPLACE');
+});
+test('every real recording keeps its verdicts', () => {
+  for (const [name, ...want] of [['ds4-4-session-1', 'BORDERLINE', 'REPLACE'], ['ds4-4-session-2', 'PASS', 'REPLACE'], ['ds4-10-session-3', 'REPLACE', 'REPLACE'], ['ds5-worn-left-session-3', 'REPLACE', 'BORDERLINE'], ['ds5-healthy-session-4', 'PASS', 'PASS']]) {
+    const a = analyze(load(name)); assert.deepEqual([a.left.verdict, a.right.verdict], want, name);
+  }
+});
 test('#10 session 3: both sticks are worn', () => {
   const a = review('ds4-10-session-3'), ys = s => a[s].checks.position.windows.map(w => w.y);
   for (const s of ['left', 'right']) { assert.equal(a[s].verdict, 'REPLACE'); assert.equal(a[s].checks.position.v, 'FAIL'); assert.equal(a[s].checks.position.axis, 'Y'); }
