@@ -1,5 +1,6 @@
 // Drawing and DOM updates. No state of its own apart from the stick traces.
-import { nv, pressed, BUTTONS } from './analysis.js';
+import { nv, pressed, buttonsOf, TOUCH } from './analysis.js';
+import { nameOf } from './parser.js';
 import { STEPS } from './steps.js';
 
 export const $ = id => document.getElementById(id);
@@ -44,10 +45,16 @@ function scope(canvas, x, y, zoom, trace) {
   g.fillStyle = colors.dim; g.font = `${Math.max(12, w * 0.07)}px system-ui`; g.fillText(zoom === 1 ? '1x' : '10x, ring 0.05', 7, h - 8);
 }
 
-const lights = {};
+let lights = {}, family = '';
+// The buttons and touchpad of the connected controller.
+export function setFamily(f) {
+  if (f === family) return;
+  family = f; lights = {};
+  for (const b of buttonsOf(f)) { lights[b] = el('span', { textContent: b }); lights[b].dataset.testid = `button-${b}`; }
+  $('buttons').replaceChildren(...Object.values(lights));
+}
 export function buildStatic(onStep) {
-  for (const b of BUTTONS) $('buttons').append(lights[b] = el('span', { textContent: b }));
-  for (const b in lights) lights[b].dataset.testid = `button-${b}`;
+  setFamily('ds4');
   for (const s of STEPS) { const b = el('button', { textContent: `${s.id}: ${s.title}`, id: `step-${s.id}`, onclick: () => onStep(s.id) }); b.dataset.testid = b.id; $('steps').append(b); }
 }
 
@@ -57,7 +64,7 @@ export function drawLive(s) {
     scope($(`${side}-full`), x, y, 1, reach[side]); scope($(`${side}-zoom`), x, y, 10);
   }
   const [g, w, h] = surface($('touch')); g.fillStyle = colors.accent;
-  if (s.tp[0] & 1) { g.beginPath(); g.arc(s.tp[1] / 1919 * w, s.tp[2] / 942 * h, 8, 0, 7); g.fill(); }
+  if (s.tp[0] & 1) { g.beginPath(); g.arc(s.tp[1] / TOUCH[family].w * w, s.tp[2] / TOUCH[family].h * h, 8, 0, 7); g.fill(); }
 }
 
 export function showValues(s) {
@@ -67,7 +74,7 @@ export function showValues(s) {
     set($(`${side}-values`), `x ${f(x)} (${s.v[o]})  y ${f(y)} (${s.v[o + 1]})  radius ${Math.hypot(x, y).toFixed(3)}`);
   }
   for (const [id, i] of [['l2', 3], ['r2', 4]]) { $(id).value = s.b[i]; set($(`${id}-value`), String(s.b[i])); }
-  const on = pressed(s.b); for (const b in lights) lights[b].classList.toggle('on', on.includes(b));
+  const on = pressed(s.b, 0, family); for (const b in lights) lights[b].classList.toggle('on', on.includes(b));
   set($('touch-values'), `Touchpad: ${s.tp[0] & 1 ? `x ${s.tp[1]} y ${s.tp[2]}` : 'no finger'}${(s.tp[0] & 3) === 3 ? ', 2 fingers' : ''}`);
 }
 
@@ -93,6 +100,8 @@ export function showReport(text) {
   }));
 }
 
+export function showController(text) { $('controller').hidden = !text; set($('controller-info'), text); }
+
 // ---------- sessions ----------
 export function showSessions(list, { current, shown, on }) {
   $('sessions').replaceChildren(...(list.length ? list : [null]).map(s => {
@@ -100,7 +109,7 @@ export function showSessions(list, { current, shown, on }) {
     const live = s.id === current, state = live ? 'collecting now' : s.endedAt ? '' : 'interrupted, data kept';
     const button = (name, text, act) => { const b = el('button', { textContent: text }); b.dataset.testid = `${name}-${s.id}`; b.onclick = () => act(b); return b; };
     const li = el('li', { className: s.id === shown ? 'shown' : '' },
-      el('div', { className: 'name' }, `${s.id}. ${s.label || 'unlabelled'}`, el('small', { textContent: [new Date(s.startedAt).toLocaleString(), s.device ? `DS4 ${s.device.model}${s.device.board ? ` ${s.device.board}` : ''}` : '', `${Math.round(s.n / 250)} s`, state].filter(Boolean).join(', ') })),
+      el('div', { className: 'name' }, `${s.id}. ${s.label || 'unlabelled'}`, el('small', { textContent: [new Date(s.startedAt).toLocaleString(), s.device ? `${nameOf(s.device)}${s.device.board ? ` ${s.device.board}` : ''}` : '', `${Math.round(s.n / 250)} s`, state].filter(Boolean).join(', ') })),
       button('show', 'Show report', () => on.show(s.id)), button('csv', 'Save CSV', () => on.save(s.id, 'csv')), button('json', 'Save JSON', () => on.save(s.id, 'json')));
     li.dataset.testid = `session-${s.id}`;
     // Two clicks instead of a dialog: a dialog would block the agent's browser.

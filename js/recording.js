@@ -6,6 +6,7 @@ export class Recording {
   constructor(capacity = 16384) {
     this.n = 0;
     this.capacity = capacity;
+    this.family = 'ds4'; // or 'ds5': which buttons and touchpad size the analysis expects
     this.skipped = []; // markers of step attempts that were skipped or disturbed; the analysis prefers other attempts
     for (const [f, [Type, w]] of Object.entries(FIELDS)) this[f] = new Type(capacity * w);
   }

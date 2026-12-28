@@ -1,8 +1,8 @@
-# DS4 Lab
+# DS4 and DS5 Lab
 
-A bench tester for PlayStation DualShock 4 controllers, in the browser: https://vdnguyen58.github.io/ds4-lab/
+A bench tester for PlayStation DualShock 4 and DualSense (DS5) controllers, in the browser: https://vdnguyen58.github.io/ds4-lab/
 
-It records every input report (about 250 per second over USB), walks you through a test, and gives each stick a verdict. It only reads: it never writes to the controller (besides input it reads one feature report, 0xA3, for the board model), and it has no calibration (use [dualshock-tools](https://dualshock-tools.github.io) for that). It makes no network calls; recordings stay in your browser.
+It records every input report (about 250 per second over USB), walks you through a test, and gives each stick a verdict. It never changes anything on the controller, and it has no calibration (use [dualshock-tools](https://dualshock-tools.github.io) for that). It makes no network calls; recordings stay in your browser.
 
 Needs Chrome on a computer and a USB cable.
 
@@ -15,6 +15,20 @@ Needs Chrome on a computer and a USB cable.
 5. Unplug. The session is saved and closed, and the label is cleared for the next unit.
 
 **Start collecting** records without the guide; the analysis then finds the rests, flicks and circles by itself. Sessions are saved about once a second, so a crash or refresh loses at most the last second.
+
+## DualSense (DS5)
+
+The page recognises the controller and uses the same steps and checks. Differences:
+
+- Step F also asks for Mute, and Share is called Create. The touchpad is taller (0-1079).
+- **The limits are provisional**: they were calibrated on DS4s. The report says so, and also warns when the controller does not send 250 reports per second.
+- The **Controller** section shows the board, colour, serial number, firmware, battery voltage, the 12 stick calibration numbers and, from firmware update 0x0453 on, the usage counters. They are read once, when the controller connects, and saved with the session. The JSON export contains the serial number; the CSV does not.
+- **Possible clone**: the firmware date is in the future, or the controller does not answer the stick calibration question. It then gets no more questions.
+- **DualSense Edge** (the pro version) is recognised, but not supported yet: the page shows a warning and does not open it.
+
+A DS5 only tells these things when asked, so the page sends it four questions (`QUERIES` in `js/ds5.js`), all of which only read. `test/safety.test.js` fails if anything else is ever sent. Over Bluetooth nothing is sent.
+
+Backlog: trigger resistance, rumble, speaker, microphone, lights, headphone jack, motion sensors; calibration; the DualSense Edge.
 
 ## Protocol
 
@@ -69,18 +83,20 @@ Rates assume 250 reports per second. Bluetooth reports are decoded if they arriv
 
 ## Agent API
 
-`window.ds4lab`, for an agent driving the page. Connecting needs a person: Chrome's device list cannot be clicked from the page.
+`window.ds4lab` (also `window.padlab`), for an agent driving the page. Connecting needs a person: Chrome's device list cannot be clicked from the page.
 
 | Call | Returns |
 |---|---|
-| `status()` | connection, board model, rate, collecting, session, samples, current step, message |
+| `status()` | connection, type (`DS4 V2`, `DS5`), board model, rate, collecting, session, samples, current step, message |
 | `runProtocol(label)` | starts the guided test and returns at once; the label is optional |
 | `currentStep()` | `running`, `id`, `prompt`, `detail`, `percent`, `countdown` |
 | `skipStep()`, `redoStep(id)` | the step that is now current. Ids: `A`, `B-left`, `B-right`, ... `F-buttons`, `F-triggers`, `F-release`, `G` |
 | `start(label)`, `stop()` | status; recording without the guide |
 | `clear()` | status. Never deletes: it closes the current session and starts an empty one, or empties the report |
+| `info()` | the connected controller; for a DS5 `details` has everything it told about itself. `null` when none is connected |
+| `usage()` | the usage counters of the connected DS5, or `null` |
 | `sessions()` | the saved sessions |
-| `report(id, format)` | `"text"` (default), `"details"` or `"json"`, as a string. No id means the latest session |
+| `report(id, format)` | `"text"` (default), `"details"`, `"controller"` (what a DS5 told about itself) or `"json"`, as a string. No id means the latest session |
 | `exportSession(id, format)` | all raw samples as a `"csv"` or `"json"` string, about 1 MB per minute |
 
 `status()` and `currentStep()` answer directly; the others return promises.
@@ -107,5 +123,7 @@ python3 -m http.server 8000   # then open http://localhost:8000
 ```
 
 Every push runs the tests; a push to `main` deploys if they pass. `js/analysis.js`, `js/protocol.js` and `js/report.js` do not touch the page, so they run in Node as they are.
+
+The DS5 commands and layouts also come from dualshock-tools.
 
 MIT licence.

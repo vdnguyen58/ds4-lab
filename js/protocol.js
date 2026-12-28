@@ -2,7 +2,7 @@
 // and countdowns run on the controller's own timestamps and keep working when the tab is in the background.
 
 import { STEPS, stepById, marker } from './steps.js';
-import { nv, dirOf, pressed, TOUCH_EDGES } from './analysis.js';
+import { nv, dirOf, pressed, buttonsOf, TOUCH } from './analysis.js';
 
 const radius = (s, off) => Math.hypot(nv(s.v[off]), nv(s.v[off + 1]));
 const untouched = s => !pressed(s.b).length && s.b[3] <= 20 && s.b[4] <= 20 && radius(s, 0) < 0.25 && radius(s, 2) < 0.25;
@@ -79,15 +79,16 @@ function clicks(mask, name) {
   };
 }
 
-const OTHERS = ['Cross', 'Circle', 'Square', 'Triangle', 'Up', 'Right', 'Down', 'Left', 'L1', 'R1', 'Share', 'Options', 'PS', 'Touchpad'];
-function buttons() {
+const ELSEWHERE = ['L2', 'R2', 'L3', 'R3']; // these have their own steps
+function buttons(family) {
+  const OTHERS = buttonsOf(family).filter(b => !ELSEWHERE.includes(b));
   const n = Object.fromEntries(OTHERS.map(b => [b, 0])); let prev = null;
   return (t, s) => {
-    const now = pressed(s.b);
+    const now = pressed(s.b, 0, family);
     if (prev) for (const b of now) if (b in n && !prev.includes(b)) n[b]++;
     prev = now;
     const left = OTHERS.filter(b => n[b] < 3), got = OTHERS.reduce((a, b) => a + Math.min(3, n[b]), 0);
-    return { prompt: 'Press each button 3 times', detail: left.length ? 'Still needed: ' + left.map(b => `${b} ${3 - n[b]}`).join(', ') : 'Let go', progress: got / 42, done: !left.length && !now.length };
+    return { prompt: 'Press each button 3 times', detail: left.length ? 'Still needed: ' + left.map(b => `${b} ${3 - n[b]}`).join(', ') : 'Let go', progress: got / (3 * OTHERS.length), done: !left.length && !now.length };
   };
 }
 
@@ -109,8 +110,8 @@ function release() {
   };
 }
 
-function touchpad() {
-  const got = { left: false, right: false, top: false, bottom: false, 'two fingers': false }, E = TOUCH_EDGES;
+function touchpad(family) {
+  const got = { left: false, right: false, top: false, bottom: false, 'two fingers': false }, E = TOUCH[family];
   return (t, s) => {
     const [f, x, y] = s.tp;
     if (f & 1) { if (x <= E.left) got.left = true; if (x >= E.right) got.right = true; if (y <= E.top) got.top = true; if (y >= E.bottom) got.bottom = true; }
@@ -130,7 +131,7 @@ const RUNNERS = {
 
 export class Protocol {
   // onEvent(type, stepId, marker): 'start', 'done', 'skipped', 'restart' for steps, 'finished' for the whole run.
-  constructor(onEvent = () => {}) { this.onEvent = onEvent; this.reset(); }
+  constructor(onEvent = () => {}) { this.onEvent = onEvent; this.family = 'ds4'; this.reset(); }
 
   // Forget everything, for a new recording.
   reset() { this.queue = []; this.step = null; this.attempts = {}; this.outcome = {}; this.view = null; }
@@ -149,7 +150,7 @@ export class Protocol {
   begin(id, type = 'start') {
     this.step = stepById(id);
     this.attempts[id] = (this.attempts[id] ?? -1) + 1;
-    this.run = RUNNERS[id]();
+    this.run = RUNNERS[id](this.family);
     this.view = { prompt: this.step.title, detail: '', progress: 0 };
     this.onEvent(type, id, this.marker);
   }

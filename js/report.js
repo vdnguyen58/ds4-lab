@@ -11,6 +11,9 @@ export function header(meta) {
   return `UNIT ${meta.label || 'unlabelled'} | session ${meta.id ?? '-'} | ${d.model ? [d.model, d.board, d.pid, d.bus].filter(Boolean).join(' ') : 'no device info'}`;
 }
 
+// The DS5 limits are the DS4 ones until enough real DS5s have been measured.
+const remarks = a => a.family !== 'ds5' ? '' : ` | limits provisional${Math.abs(a.hz - 250) > 25 ? ', RATE NOT 250' : ''}`;
+
 // detail: false gives one line per check, with only the main number when it is OK, and stays under 1000 characters, where the agent's browser tool cuts output
 // off. true adds the individual numbers, the wanted values and what to do in each step to redo.
 export function reportText(a, meta = {}, detail = false) {
@@ -22,7 +25,7 @@ export function reportText(a, meta = {}, detail = false) {
 // positions: how many rest positions to list per stick; 0 also gives failing checks only their main number.
 function build(a, meta, detail, positions) {
   if (a.error) return clean(`${header(meta)}\n${a.error}`);
-  const L = [`${header(meta)} | ${a.sec.toFixed(0)} s at ${a.hz.toFixed(0)} Hz | ${a.markers ? `${a.markers} of 13 steps` : 'no steps'}`];
+  const L = [`${header(meta)} | ${a.sec.toFixed(0)} s at ${a.hz.toFixed(0)} Hz | ${a.markers ? `${a.markers} of 13 steps` : 'no steps'}${remarks(a)}`];
   const full = c => detail || (positions > 0 && c.v !== 'OK');
   const want = s => detail ? ` (want ${s})` : '';
   for (const [name, s, btn] of [['LEFT', a.left, 'L3'], ['RIGHT', a.right, 'R3']]) {
@@ -43,12 +46,32 @@ function build(a, meta, detail, positions) {
     L.push(`  ${btn}: ${click.v} | ${click.real} presses${full(click) ? `, ${click.chatter} chatter` : ''}${detail ? `, hold ms ${click.holds.map(h => h.toFixed(0)).join(' ')}` : ''}`);
   }
   const b = a.buttons;
-  L.push(`BUTTONS: ${b.missing.length ? `NOT SEEN | ${detail || b.missing.length < 9 ? b.missing.join(' ') : `${b.missing.length} of 18`}` : 'OK | all 18 seen'}`);
+  L.push(`BUTTONS: ${b.missing.length ? `NOT SEEN | ${detail || b.missing.length < 9 ? b.missing.join(' ') : `${b.missing.length} of ${b.total}`}` : `OK | all ${b.total} seen`}`);
   if (detail) L.push('    ' + Object.entries(b.count).map(([n, c]) => `${n} ${c}`).join(', '));
   for (const [name, t] of [['L2', a.l2], ['R2', a.r2]]) L.push(`${name}: ${t.v} | ${t.presses ? `presses ${t.peaks.slice(0, detail ? 99 : 8).join(' ')}${!detail && t.presses > 8 ? ` ... max ${t.max}` : ''}${t.varies ? ' (press force varies)' : ''}` : `no full press, max ${t.max}`} | back to 0 for ${t.backSec.toFixed(1)} s${t.stuck ? ', STAYS ABOVE 5 (finger on it, redo F-release)' : ''}${want('one press of 250 or more and a clean 0')}`);
   const tp = a.touch;
-  L.push(`TOUCHPAD: ${tp.v} | ${full(tp) ? `${tp.touches} touches, ` : ''}2-finger ${tp.two ? 'seen' : 'not seen'}${tp.x && (detail || tp.v !== 'OK') ? `, x ${tp.x.join('-')} of 0-1919, y ${tp.y.join('-')} of 0-942` : ''}`);
+  L.push(`TOUCHPAD: ${tp.v} | ${full(tp) ? `${tp.touches} touches, ` : ''}2-finger ${tp.two ? 'seen' : 'not seen'}${tp.x && (detail || tp.v !== 'OK') ? `, x ${tp.x.join('-')} of 0-${tp.size[0]}, y ${tp.y.join('-')} of 0-${tp.size[1]}` : ''}`);
   if (a.redo.length) L.push('TO REDO: ' + (detail ? a.redo.map(id => `${id} (${stepById(id).todo})`).join('; ') : a.redo.join(' ')));
+  return clean(L.join('\n'));
+}
+
+// What a DS5 told about itself, one topic per line, also under 1000 characters.
+export function controllerText(device) {
+  const d = device?.details; if (!d) return 'No controller info. Only a DS5 has it.';
+  const L = [`CONTROLLER: ${d.clone ? 'POSSIBLE CLONE' : 'DS5'} | ${[d.board, d.color, d.serial && `serial ${d.serial}`].filter(Boolean).join(', ')}`];
+  if (d.clone) L.push(`  why: ${d.clone}. Do not calibrate it`);
+  if (d.firmware) L.push(`FIRMWARE: ${d.firmware}, update ${d.update}`);
+  if (d.batteryV) L.push(`BATTERY: ${d.batteryV.toFixed(2)} V`);
+  if (d.sticks) for (const side of ['left', 'right']) { const s = d.sticks[side]; L.push(`STICK NUMBERS ${side}: edges ${s.left} ${s.top} ${s.right} ${s.bottom} (left top right bottom), centre ${s.centreX} ${s.centreY}`); }
+  const u = d.usage;
+  if (u) {
+    const t = u.roundTrips, e = u.errors, most = Object.entries(u.presses).filter(([n]) => !['Touch', 'L3', 'R3'].includes(n)).sort((p, q) => q[1] - p[1]).slice(0, 6);
+    L.push(`USAGE: ${u.hours.on} h on, ${u.hours.charging} h charging, ${u.charges} charges, USB ${u.usbConnections}, Bluetooth ${u.bluetoothConnections}`);
+    L.push(`STICK TRAVEL: left X ${t.leftX} Y ${t.leftY}, right X ${t.rightX} Y ${t.rightY} round trips`);
+    L.push(`PRESSES: most ${most.map(([n, c]) => `${n} ${c}`).join(', ')}, L3 ${u.presses.L3}, R3 ${u.presses.R3}`);
+    L.push(`ERRORS: charge voltage ${e.chargeVoltage}, charge temperature ${e.chargeTemperature}, charge power ${e.chargePower}, sub-CPU start ${e.subCpuStart}`);
+  }
+  if (d.note) L.push(`NOTE: ${d.note}`);
   return clean(L.join('\n'));
 }
 

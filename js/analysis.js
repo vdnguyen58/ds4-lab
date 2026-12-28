@@ -9,7 +9,7 @@
 
 import { STEPS, markerStep } from './steps.js';
 
-const HZ = 250; // the DS4 report rate over USB; v2 counts time in samples at this rate
+const HZ = 250; // the DS4 report rate over USB, taken for the DS5 too; v2 counts time in samples at this rate
 
 // Limits of the rest checks. First estimates from 3 real units (#4 twice, #10): tune them when healthy units come in.
 // Positions are normalised: 0 is centre, 1.0 is full deflection, one count is 0.008.
@@ -224,28 +224,30 @@ export function clickCheck(rec, segs, mask) {
 
 const BTN = [['Square', 0, 0x10], ['Cross', 0, 0x20], ['Circle', 0, 0x40], ['Triangle', 0, 0x80], ['L1', 1, 0x01], ['R1', 1, 0x02], ['L2', 1, 0x04], ['R2', 1, 0x08], ['Share', 1, 0x10], ['Options', 1, 0x20], ['L3', 1, 0x40], ['R3', 1, 0x80], ['PS', 2, 0x01], ['Touchpad', 2, 0x02]];
 const HAT = { Up: [7, 0, 1], Right: [1, 2, 3], Down: [3, 4, 5], Left: [5, 6, 7] };
-export const BUTTONS = [...BTN.map(b => b[0]), ...Object.keys(HAT)];
+const BTN5 = [...BTN.map(([name, ...at]) => [name === 'Share' ? 'Create' : name, ...at]), ['Mute', 2, 0x04]];
+const btn = family => family === 'ds5' ? BTN5 : BTN;
+export const buttonsOf = family => [...btn(family).map(b => b[0]), ...Object.keys(HAT)];
 
 // Names of the pressed buttons, from the three button bytes starting at b[o].
-export function pressed(b, o = 0) {
+export function pressed(b, o = 0, family = 'ds4') {
   const out = [];
-  for (const [name, byte, mask] of BTN) if (b[o + byte] & mask) out.push(name);
+  for (const [name, byte, mask] of btn(family)) if (b[o + byte] & mask) out.push(name);
   const hat = b[o] & 0x0f;
   for (const name in HAT) if (HAT[name].includes(hat)) out.push(name);
   return out;
 }
 
 export function buttonCheck(rec, [from, to]) {
-  const count = {}; let prev = null, key = -1, now = [];
+  const count = {}, all = buttonsOf(rec.family), bits = rec.family === 'ds5' ? 7 : 3; let prev = null, key = -1, now = []; // DS4: the other bits are a counter
   for (let j = from; j < to; j++) {
-    const k = rec.b[j * 5] | (rec.b[j * 5 + 1] << 8) | ((rec.b[j * 5 + 2] & 3) << 16);
+    const k = rec.b[j * 5] | (rec.b[j * 5 + 1] << 8) | ((rec.b[j * 5 + 2] & bits) << 16);
     if (k === key) continue;
-    key = k; now = pressed(rec.b, j * 5);
+    key = k; now = pressed(rec.b, j * 5, rec.family);
     if (prev) for (const name of now) if (!prev.includes(name)) count[name] = (count[name] || 0) + 1;
     prev = now;
   }
-  const missing = BUTTONS.filter(name => !count[name]);
-  return { v: missing.length ? 'NOT SEEN' : 'OK', count, missing };
+  const missing = all.filter(name => !count[name]);
+  return { v: missing.length ? 'NOT SEEN' : 'OK', count, missing, total: all.length };
 }
 
 // Return to zero is judged on long windows after a release, because a finger resting on the trigger reads 1-20:
@@ -273,7 +275,10 @@ export function triggerCheck(rec, seg, o, offSeg = null) {
   return { v: presses < 2 ? 'INSUFFICIENT' : max < 250 ? 'FAIL' : clean > 0 ? 'OK' : stuck > 0 ? 'FAIL' : 'CHECK', max, presses, peaks, clean, stuck, varies: max >= 250 && peaks.some(p => p < 250), backSec: back / HZ };
 }
 
-export const TOUCH_EDGES = { left: 100, right: 1800, top: 100, bottom: 840 }; // v2 limits, of 0-1919 and 0-942
+export const TOUCH = {
+  ds4: { left: 100, right: 1800, top: 100, bottom: 840, w: 1919, h: 942 }, // v2 limits
+  ds5: { left: 100, right: 1800, top: 100, bottom: 960, w: 1919, h: 1079 }, // the same share of a taller touchpad
+};
 export function touchCheck(rec, [from, to]) {
   let touches = 0, two = 0, down = false, xmin = 1e9, xmax = -1, ymin = 1e9, ymax = -1;
   for (let j = from; j < to; j++) {
@@ -281,9 +286,9 @@ export function touchCheck(rec, [from, to]) {
     if (fl & 1) { if (!down) { touches++; down = true; } xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); } else down = false;
     if ((fl & 3) === 3) two++;
   }
-  const E = TOUCH_EDGES;
+  const E = TOUCH[rec.family] ?? TOUCH.ds4;
   return { v: touches === 0 ? 'INSUFFICIENT' : (xmin > E.left || xmax < E.right || ymin > E.top || ymax < E.bottom) ? 'CHECK EDGES' : two === 0 ? 'CHECK 2-FINGER' : 'OK',
-    touches, two, x: touches ? [xmin, xmax] : null, y: touches ? [ymin, ymax] : null };
+    touches, two, x: touches ? [xmin, xmax] : null, y: touches ? [ymin, ymax] : null, size: [E.w, E.h] };
 }
 
 const RANK = { FAIL: 4, CALIBRATE: 3, BORDERLINE: 2, INSUFFICIENT: 1, OK: 0 };
@@ -325,6 +330,6 @@ export function analyze(rec) {
   if (buttons.missing.length) redo.add('F-buttons');
   for (const t of [l2, r2]) { if (t.v === 'INSUFFICIENT') redo.add('F-triggers'); if (t.v === 'CHECK') redo.add('F-release'); }
   if (touch.v !== 'OK') redo.add('G');
-  return { samples: n, sec, hz: n / sec, markers: steps.size, left, right, buttons, l2, r2, touch,
+  return { family: rec.family ?? 'ds4', samples: n, sec, hz: n / sec, markers: steps.size, left, right, buttons, l2, r2, touch,
     redo: STEPS.filter(s => redo.has(s.id)).map(s => s.id) };
 }

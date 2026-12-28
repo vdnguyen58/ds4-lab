@@ -3,7 +3,8 @@
 const ANGLE = { RIGHT: 0, 'UP-RIGHT': 1, UP: 2, 'UP-LEFT': 3, LEFT: 4, 'DOWN-LEFT': 5, DOWN: 6, 'DOWN-RIGHT': 7 };
 const BUTTON = [[0x28, 0, 0], [0x48, 0, 0], [0x18, 0, 0], [0x88, 0, 0], [0, 0, 0], [2, 0, 0], [4, 0, 0], [6, 0, 0], [8, 1, 0], [8, 2, 0], [8, 0x10, 0], [8, 0x20, 0], [8, 0, 1], [8, 0, 2]];
 
-export function robot(step, faults = {}, rand = Math.random) {
+export function robot(step, faults = {}, rand = Math.random, family = 'ds4') {
+  const buttons = family === 'ds5' ? [...BUTTON, [8, 0, 4]] : BUTTON, low = family === 'ds5' ? 1060 : 920;
   let id = '', k = 0, flick = -1, angle = 0, dir = null; const home = { left: faults.left?.offset ?? [0, 0], right: faults.right?.offset ?? [0, 0] };
   const c = v => Math.max(0, Math.min(255, Math.round(v)));
   return () => {
@@ -26,9 +27,9 @@ export function robot(step, faults = {}, rand = Math.random) {
     } else if (letter === 'C') { angle += (/COUNTER/.test(st.prompt) ? 1 : -1) * 2 * Math.PI / 500; push(side, angle, 1); }
     else if (letter === 'D') { angle += (k % 1000 < 700 ? 1 : -1) * 2 * Math.PI / 750; push(side, angle, 1); }
     else if (letter === 'E') { const q = k % 100, bounce = faults[side]?.chatter && k % 300 < 100 && q >= 5 && q < 7; if (q > 2 && q < 40 && !bounce) b[1] = side === 'left' ? 0x40 : 0x80; }
-    else if (id === 'F-buttons') { if (k % 30 >= 15) { const p = BUTTON[Math.floor(k / 30) % 14]; b[0] = p[0]; b[1] = p[1]; b[2] = p[2]; } }
+    else if (id === 'F-buttons') { if (k % 30 >= 15) { const p = buttons[Math.floor(k / 30) % buttons.length]; b[0] = p[0]; b[1] = p[1]; b[2] = p[2]; } }
     else if (id === 'F-triggers') { const i = Math.floor(k / 100) % 2, q = k % 100; if (q > 10 && q < 60) { b[3 + i] = Math.min(255, (q - 10) * 12); b[1] = i ? 8 : 4; } else if (faults.l2Stuck && !i) b[3] = faults.l2Stuck; }
-    else if (id === 'G') { const p = [[20, 20], [1900, 20], [1900, 920], [20, 920]][Math.floor(k / 60) % 4]; tp[0] = k % 240 < 200 ? 1 : k % 240 < 220 ? 3 : 0; tp[1] = p[0]; tp[2] = p[1]; }
+    else if (id === 'G') { const p = [[20, 20], [1900, 20], [1900, low], [20, low]][Math.floor(k / 60) % 4]; tp[0] = k % 240 < 200 ? 1 : k % 240 < 220 ? 3 : 0; tp[1] = p[0]; tp[2] = p[1]; }
     if (faults.l2Stuck && id !== 'F-triggers') b[3] = faults.l2Stuck;
     return { v: [...pos.left, ...pos.right].map(c), b, tp };
   };
