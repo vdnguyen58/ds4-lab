@@ -8,10 +8,11 @@ import { exportText } from '../js/export.js';
 import { reportText } from '../js/report.js';
 import { Recording } from '../js/recording.js';
 import { stepById, marker } from '../js/steps.js';
+import { Protocol } from '../js/protocol.js';
 
 const text = name => gunzipSync(fs.readFileSync(new URL(`./fixtures/${name}.csv.gz`, import.meta.url))).toString().trim();
 function load(name) {
-  const rec = new Recording();
+  const rec = new Recording(); rec.family = name.slice(0, 3);
   for (const line of text(name).split('\n').slice(1)) {
     const c = line.split(','), n = c.slice(0, 13).map(Number), [id, attempt] = c[13].split('#');
     rec.push(n[0], { v: n.slice(1, 5), b: n.slice(5, 10), tp: n.slice(10, 13) }, id ? marker(stepById(id).code, attempt - 1) : 0);
@@ -39,3 +40,24 @@ test('#10 session 3: both sticks are worn', () => {
   near(Math.min(...ys('left')), 0); near(Math.max(...ys('left')), 0.110); near(Math.min(...ys('right')), -0.102); near(Math.max(...ys('right')), 0.038);
 });
 test('the CSV export gives back the same file', () => assert.equal(exportText({ label: '' }, load('ds4-10-session-3'), 'csv'), text('ds4-10-session-3')));
+test('DS5 session 3: the left stick is worn, the right one only sits off centre', () => {
+  const a = review('ds5-worn-left-session-3'), l = a.left.checks, r = a.right.checks;
+  assert.equal(a.left.verdict, 'REPLACE'); assert.equal(l.position.v, 'FAIL'); assert.ok(l.position.worn); near(l.position.spread, 0.157); assert.equal(l.position.axis, 'X');
+  assert.equal(l.rest.v, 'FAIL'); assert.equal(l.twitch.v, 'FAIL');
+  assert.equal(a.right.verdict, 'BORDERLINE'); assert.equal(r.position.v, 'OK'); assert.equal(r.landing.v, 'CALIBRATE'); near(r.landing.mean[0], 0.05); assert.equal(r.rest.v, 'OK');
+  assert.deepEqual([a.buttons.v, a.l2.v, a.r2.v, a.touch.v], ['OK', 'OK', 'OK', 'OK']);
+});
+test('DS5 session 4: a healthy controller passes everything', () => {
+  const a = review('ds5-healthy-session-4');
+  assert.deepEqual([a.left.verdict, a.right.verdict], ['PASS', 'PASS']); assert.deepEqual(a.redo, []);
+  assert.deepEqual([a.buttons.v, a.l2.v, a.r2.v, a.touch.v], ['OK', 'OK', 'OK', 'OK']);
+});
+test('DS5 session 3: a stick that creeps back to centre is named and does not block step A', () => {
+  const rec = load('ds5-worn-left-session-3'), p = new Protocol(); p.family = 'ds5'; p.start(['A']);
+  let named = false, k = rec.t.findIndex(t => t >= 4000); // hands off, 34% off centre; 8 s of waiting and 5 s of recording at most
+  for (const from = rec.t[k]; p.running && rec.t[k] - from < 13100; k++) {
+    p.feed(rec.t[k], { v: [...rec.v.subarray(k * 4, k * 4 + 4)], b: [...rec.b.subarray(k * 5, k * 5 + 5)], tp: [...rec.tp.subarray(k * 3, k * 3 + 3)] });
+    named ||= /LEFT stick is 3\d% off centre/.test(p.current().detail);
+  }
+  assert.ok(named); assert.equal(p.running, false);
+});

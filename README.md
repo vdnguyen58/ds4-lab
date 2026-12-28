@@ -50,7 +50,7 @@ Every sample carries a marker with its step. A check uses its own step when that
 
 ## Thresholds
 
-Calibrated on real controllers; the tests compare the numbers with the original tester in `test/reference`. The rest checks are additions, with first estimates from three real sessions (`test/fixtures`): their limits are the constants at the top of `js/analysis.js`. Counts are raw stick values (0-255); radii are 0 at centre and 1.0 at full deflection.
+Calibrated on real controllers; the tests compare the numbers with the original tester in `test/reference`. The rest checks are additions, with first estimates from three real DS4 sessions (`test/fixtures`, which also has a worn and a healthy DS5): their limits are the constants at the top of `js/analysis.js`. Counts are raw stick values (0-255); radii are 0 at centre and 1.0 at full deflection.
 
 | Check | OK | BORDERLINE | FAIL |
 |---|---|---|---|
