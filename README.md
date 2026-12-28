@@ -34,7 +34,7 @@ Backlog: trigger resistance, rumble, speaker, microphone, lights, headphone jack
 
 | Step | What to do | Used for |
 |---|---|---|
-| A | Hands off for 5 s. Touching the controller starts it again | rest position and jitter, with the quiet time of the other steps |
+| A | Hands off for 5 s. Touching the controller starts it again. A controller that never looks quiet (heavy drift, stuck button) is recorded as it is after 8 s | rest position and jitter, with the quiet time of the other steps |
 | B | Each stick: 8 flicks to the edge, 1 s pause after each | landing |
 | C | Each stick: 2 slow circles each way, against the edge | circle, edge twitch |
 | D | Each stick: slow sweeps along the edge, 10 s pushed out | circle, edge twitch |
@@ -45,6 +45,7 @@ Backlog: trigger resistance, rumble, speaker, microphone, lights, headphone jack
 Every sample carries a marker with its step. A check uses its own step when that was recorded, and the whole session otherwise. Three checks look wider:
 
 - **Rest position** and **rest jitter** use every quiet window: 2 s or more near centre, outside that stick's own steps, without the first second. A window is split where a thumb moves the stick by more than 8 counts within a second.
+- **Heavy drift:** a stick that reads 25% or more off centre during step A fails at once. Its flick step is left out, because it has no centre to return to.
 - **Buttons** and the **trigger presses** count in the whole session: one full press anywhere shows that the trigger gets there.
 
 ## Thresholds

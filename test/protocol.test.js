@@ -95,3 +95,28 @@ test('markers name the step of every sample', () => {
   const order = []; for (let k = 0; k < b.rec.n; k++) { const s = markerStep(b.rec.step[k]); if (s && order.at(-1) !== s.id) order.push(s.id); }
   assert.deepEqual(order, STEPS.map(s => s.id));
 });
+
+for (const [name, faults] of Object.entries({ 'drift 35%': { left: { offset: [45, 0] } }, 'drift 99%': { left: { offset: [127, 0] } }, 'wild jitter': { left: { restJitter: 60 } } })) test('a controller that never looks quiet is still tested: ' + name, () => {
+  const b = bench(faults); b.p.start();
+  for (let k = 0; k < 500; k++) b.tick();
+  assert.match(b.p.current().detail, /LEFT stick is \d+% off centre/);
+  b.finish();
+  const a = analyze(b.rec), text = reportText(a);
+  assert.deepEqual([a.left.verdict, a.right.verdict], ['REPLACE', 'PASS'], text);
+  assert.match(text, /OFF CENTRE with hands off/); assert.ok(text.length < 1000); assert.deepEqual(a.redo, [], text);
+  assert.equal(b.p.outcome['B-left'], 'skipped');
+});
+
+test('a button that hangs does not block step A and is named', () => {
+  const b = bench({}); b.p.start(['A']);
+  const held = { v: [128, 128, 128, 128], b: [0x28, 0, 0, 0, 0], tp: [0, 0, 0] };
+  for (let k = 0; k < 500; k++) b.tick(held);
+  assert.match(b.p.current().detail, /Cross pressed/);
+  b.until(() => { b.tick(held); return !b.p.running; }, 20);
+});
+
+test('letting go within 8 s records a normal step A', () => {
+  const b = bench({}); b.p.start();
+  for (let k = 0; k < 1000; k++) b.tick({ v: [255, 128, 128, 128], b: [8, 0, 0, 0, 0], tp: [0, 0, 0] });
+  b.finish(); assert.equal(analyze(b.rec).left.verdict, 'PASS');
+});

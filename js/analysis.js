@@ -25,6 +25,7 @@ export const REST_POSITION = {
 export const REST_JITTER = { rateOk: 0.3, rateFail: 2, rangeOk: 3, rangeFail: 5, p90Slices: 20, minSec: 10 };
 
 export const nv = c => (c - 128) / 127;
+export const median = a => med(a);
 const med = a => { const s = Array.from(a).sort((p, q) => p - q); return s[s.length >> 1]; };
 const DIRS = ['R', 'UR', 'U', 'UL', 'L', 'DL', 'D', 'DR'];
 export const dirOf = (x, y) => DIRS[((Math.round(Math.atan2(-y, x) * 4 / Math.PI) % 8) + 8) % 8];
@@ -96,6 +97,13 @@ export function positionCheck(windows) {
     : r.worst <= L.worstOk ? (r.spread <= L.spreadOk ? 'OK' : 'BORDERLINE')
     : r.spread <= L.spreadCalibrate ? 'CALIBRATE' : 'BORDERLINE';
   return r;
+}
+
+// How far off centre the stick reads during "hands off", when that is too far to count as a quiet window at all.
+export function driftCheck(rec, seg, off) {
+  if (!seg || seg[1] - seg[0] < 4 * HZ) return 0;
+  const r = []; for (let j = seg[0]; j < seg[1]; j++) r.push(Math.hypot(nv(rec.v[j * 4 + off]), nv(rec.v[j * 4 + off + 1])));
+  const m = med(r); return m >= QUIET.radius ? m : 0;
 }
 
 function stickData(rec, [from, to], off) {
@@ -317,8 +325,10 @@ export function analyze(rec) {
       position: positionCheck(windows), rest: jitterCheck(rec, windows.map(w => [w.from, Math.max(w.from, w.to - 75)]), off, mask), landing: landingCheck(rec, use(`B-${side}`), off),
       twitch: twitchCheck(rec, edge, off), circle: circleCheck(rec, edge, off), click: clickCheck(rec, use(`E-${side}`), mask),
     };
+    const drift = driftCheck(rec, steps.get(code('A')), off);
+    if (drift) Object.assign(checks.position, { v: 'FAIL', drift });
     const from = { position: 'A', rest: 'A', landing: `B-${side}`, twitch: `D-${side}`, circle: `C-${side}`, click: `E-${side}` };
-    for (const c in checks) if (checks[c].v === 'INSUFFICIENT') redo.add(from[c]);
+    for (const c in checks) if (checks[c].v === 'INSUFFICIENT' && !(drift && (c === 'rest' || c === 'landing'))) redo.add(from[c]);
     if (checks.position.v === 'INSUFFICIENT') redo.add(`B-${side}`); // a new window needs the stick to be used in between
     const offset = offsetVerdict(checks.position, checks.landing);
     const worst = Object.values(checks).map(c => c.v === 'CALIBRATE' ? offset : c.v).reduce((a, v) => RANK[v] > RANK[a] ? v : a, 'OK');

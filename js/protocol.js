@@ -2,7 +2,7 @@
 // and countdowns run on the controller's own timestamps and keep working when the tab is in the background.
 
 import { STEPS, stepById, marker } from './steps.js';
-import { nv, dirOf, pressed, buttonsOf, TOUCH } from './analysis.js';
+import { nv, dirOf, pressed, buttonsOf, TOUCH, QUIET, median } from './analysis.js';
 
 const radius = (s, off) => Math.hypot(nv(s.v[off]), nv(s.v[off + 1]));
 const untouched = s => !pressed(s.b).length && s.b[3] <= 20 && s.b[4] <= 20 && radius(s, 0) < 0.25 && radius(s, 2) < 0.25;
@@ -10,17 +10,32 @@ const untouched = s => !pressed(s.b).length && s.b[3] <= 20 && s.b[4] <= 20 && r
 // A runner is called with (t, sample) and returns { prompt, detail, progress 0-1, countdown s, mark, done, restart }.
 // mark: false keeps the sample out of the step (getting ready); restart: true starts a new attempt.
 
-function handsOff() {
-  let quiet = null, start = null;
+// What looks touched, in words. A drifting stick or a stuck button looks the same as a hand on the controller.
+function touching(s, family) {
+  const out = [];
+  for (const [name, off] of [['LEFT stick', 0], ['RIGHT stick', 2]]) if (radius(s, off) >= 0.25) out.push(`${name} is ${Math.round(radius(s, off) * 100)}% off centre`);
+  for (const [name, i] of [['L2', 3], ['R2', 4]]) if (s.b[i] > 20) out.push(`${name} reads ${s.b[i]}`);
+  const held = pressed(s.b, 0, family).filter(b => !(b === 'L2' && s.b[3] > 20) && !(b === 'R2' && s.b[4] > 20));
+  if (held.length) out.push(`${held.join(', ')} pressed`);
+  return out.join('; ');
+}
+
+// Waits for a quiet controller, then records 5 s. A broken controller may never look quiet, so after GIVE_UP ms it is
+// recorded as it is: that is the fault this step has to catch. From the third attempt on a touch no longer restarts it.
+const GIVE_UP = 8000;
+function handsOff(family, attempt = 0) {
+  let quiet = null, start = null, first = null, asIs = attempt >= 2;
   return (t, s) => {
-    const ok = untouched(s);
+    first ??= t;
+    const ok = untouched(s), why = ok ? '' : touching(s, family);
     if (start === null) {
       quiet = ok ? quiet ?? t : null;
-      if (quiet === null || t - quiet < 1500) return { mark: false, prompt: 'Put the controller down, hands off', progress: 0 };
-      start = t;
-    } else if (!ok) return { restart: true, prompt: 'Put the controller down, hands off' };
+      const giveUp = t - first >= GIVE_UP;
+      if (!giveUp && (quiet === null || t - quiet < 1500)) return { mark: false, prompt: 'Put the controller down, hands off', detail: why && `${why}. If nobody is touching it, the test goes on in ${Math.ceil((GIVE_UP - (t - first)) / 1000)} s`, progress: 0 };
+      start = t; asIs ||= giveUp;
+    } else if (!ok && !asIs) return { restart: true, prompt: 'Put the controller down, hands off' };
     const left = 5000 - (t - start);
-    return { prompt: 'Hands off', detail: 'Do not touch the controller', countdown: Math.max(0, left / 1000), progress: 1 - left / 5000, done: left <= 0 };
+    return { prompt: 'Hands off', detail: why ? `Do not touch the controller. ${why}` : 'Do not touch the controller', countdown: Math.max(0, left / 1000), progress: 1 - left / 5000, done: left <= 0 };
   };
 }
 
@@ -134,7 +149,7 @@ export class Protocol {
   constructor(onEvent = () => {}) { this.onEvent = onEvent; this.family = 'ds4'; this.reset(); }
 
   // Forget everything, for a new recording.
-  reset() { this.queue = []; this.step = null; this.attempts = {}; this.outcome = {}; this.view = null; }
+  reset() { this.queue = []; this.step = null; this.attempts = {}; this.outcome = {}; this.view = null; this.rest = []; this.drifts = {}; }
 
   get running() { return !!this.step; }
   get marker() { return this.step ? marker(this.step.code, this.attempts[this.step.id]) : 0; }
@@ -142,7 +157,9 @@ export class Protocol {
   start(ids = STEPS.map(s => s.id)) { this.queue = [...ids]; this.next(); }
 
   next() {
-    const id = this.queue.shift();
+    let id = this.queue.shift();
+    // A stick that rests far off centre has already failed, and nobody can flick it "back to centre".
+    while (id?.startsWith('B-') && this.drifts[id.slice(2)]) { this.outcome[id] = 'skipped'; id = this.queue.shift(); }
     if (!id) { this.step = null; this.view = null; this.onEvent('finished'); return; }
     this.begin(id);
   }
@@ -150,7 +167,8 @@ export class Protocol {
   begin(id, type = 'start') {
     this.step = stepById(id);
     this.attempts[id] = (this.attempts[id] ?? -1) + 1;
-    this.run = RUNNERS[id](this.family);
+    if (id === 'A') this.rest = [];
+    this.run = RUNNERS[id](this.family, this.attempts[id]);
     this.view = { prompt: this.step.title, detail: '', progress: 0 };
     this.onEvent(type, id, this.marker);
   }
@@ -160,6 +178,8 @@ export class Protocol {
     const id = this.step.id, m = this.marker, v = this.run(t, s);
     if (v.restart) { this.onEvent('skipped', id, m); this.begin(id, 'restart'); this.view.prompt = v.prompt; return 0; }
     this.view = v;
+    if (id === 'A' && v.mark !== false) this.rest.push([radius(s, 0), radius(s, 2)]);
+    if (id === 'A' && v.done) ['left', 'right'].forEach((side, i) => { this.drifts[side] = median(this.rest.map(r => r[i])) >= QUIET.radius; });
     if (v.done) { this.outcome[id] = 'done'; this.onEvent('done', id, m); this.next(); }
     return v.mark === false ? 0 : m;
   }
