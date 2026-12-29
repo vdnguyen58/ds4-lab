@@ -162,6 +162,18 @@ test('headphones that play without being detected: a remark on a DS4, a fault on
   const b = only(['K'], { jack: true }); assert.equal(b.a.headphones.v, 'OK'); assert.match(b.text, /plugging in was not detected/);
   b.rec.family = 'ds5'; assert.equal(analyze(b.rec).headphones.v, 'FAIL');
 });
+test('a tone that never played is NOT TESTED with the reason; one that played and was not heard is a FAIL', () => {
+  const b = only(['K'], { no: ['tone'] }), line = () => reportText(analyze(b.rec)).match(/HEADPHONE JACK: .*/)[0];
+  assert.equal(line(), 'HEADPHONE JACK: FAIL | no sound');
+  b.rec.answers.toneProblem = ''; assert.equal(line(), 'HEADPHONE JACK: FAIL | no sound, the tone played, but was not heard');
+  b.rec.answers.toneProblem = 'no sound output found'; assert.equal(line(), 'HEADPHONE JACK: NOT TESTED | no sound output found');
+  b.rec.family = 'ds5'; b.rec.answers.jackDetected = false; assert.match(line(), /FAIL \| jack not detected/);
+  b.rec.answers.sound = true; b.rec.answers.jackDetected = true; assert.match(line(), /OK/);
+});
+test('a V1 is asked for the plug, but never plays or asks about a tone', () => {
+  const b = bench({}); b.p.model = b.rec.model = 'V1'; b.p.start(['A', 'K']); b.finish();
+  assert.ok(!b.played.includes('tone')); assert.deepEqual(b.rec.answers, { jackDetected: true }); assert.equal(analyze(b.rec).headphones.v, 'NOT TESTED');
+});
 test('old recordings say 13 steps and have no motion line', () => {
   const b = bench({}); b.p.start(); b.until(() => b.p.current().id === 'H'); b.p.cancel(); b.rec.motion = false;
   const a = analyze(b.rec); assert.deepEqual(a.redo, []); assert.match(reportText(a), /13 of 13 steps/); assert.doesNotMatch(reportText(a), /MOTION|VIBRATION/);

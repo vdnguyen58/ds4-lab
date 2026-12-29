@@ -9,7 +9,7 @@ export class Recorder {
   async start(label, device) {
     const meta = { label, startedAt: new Date().toISOString(), endedAt: null, device, n: 0, skipped: [], answers: {} };
     meta.id = await this.store.create(meta);
-    Object.assign(this, { meta, rec: Object.assign(new Recording(), { family: device?.family ?? 'ds4' }), saved: 0, shift: 0, joining: false, active: true });
+    Object.assign(this, { meta, rec: Object.assign(new Recording(), { family: device?.family ?? 'ds4', model: device?.model }), saved: 0, shift: 0, joining: false, active: true });
   }
 
   // Continue the session that was just stopped, for redoing a step. The pause is taken out of the timestamps, so the

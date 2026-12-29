@@ -32,7 +32,9 @@ A DS5 only tells these things when asked, so the page sends it four questions (`
 
 Steps I to K make the controller do something and ask what you saw, felt or heard. `js/outputs.js` is the complete list of what may be sent, and `test/safety.test.js` checks every byte of it. Nothing is stored in the controller, each step switches everything off again, and vibration and sound stop by themselves after 4 s. The adaptive triggers are never used. This needs USB, and a possible clone gets no tone.
 
-A DS5 makes the headphone tone itself. A DS4 is a USB sound card, so the page plays the tone; Chrome only shows it that sound output after you allow the microphone. The microphone is closed at once and nothing is recorded.
+A DS5 makes the headphone tone itself. A DS4 V2 (09cc) is a USB sound card, so the page plays the tone; Chrome only shows it that sound output after you allow the microphone. The microphone is closed at once and nothing is recorded.
+
+A DS4 V1 (05c4) is not a USB sound card: it has a single USB interface, for buttons and sticks, where a V2 has three more for audio. No setting changes that, so step K only checks that a V1 notices the plug, and the report says `HEADPHONE JACK: NOT TESTED | V1 does not play USB audio on this computer`. Test the sound on a PS4.
 
 Backlog: trigger resistance, speaker, microphone; calibration; the DualSense Edge.
 
@@ -50,7 +52,7 @@ Backlog: trigger resistance, speaker, microphone; calibration; the DualSense Edg
 | H | Turn the controller every way, as the prompts say. Ends by itself after 45 s | motion sensors, with the gyro drift from step A |
 | I | Feel the left motor, then the right one | vibration |
 | J | Watch the light bar; on a DS5 also the player lights and the mute light | lights |
-| K | Plug headphones in and listen for a tone. Skip it without headphones | headphone jack |
+| K | Plug headphones in and listen for a tone (a V1 plays none). Skip it without headphones | headphone jack |
 
 Steps I to K ask a question. Answer with Cross (yes), Circle (no) or Triangle (again), or with the buttons on the page. Steps H to K are left out of the rest checks.
 
@@ -66,7 +68,7 @@ Calibrated on real controllers; the tests compare the numbers with the original 
 
 | Check | OK | BORDERLINE | FAIL |
 |---|---|---|---|
-| Rest jitter: out-and-back spikes per s | 0.3 or less | 2 or less | more than 2 |
+| Rest jitter: out-and-back spikes of 3 counts or more, per s | 0.3 or less | 1 or less | more than 1 |
 | Rest jitter: range, 90th percentile of 0.5 s slices (median below 20 slices) | 3 counts or less | 5 or less | more than 5 |
 | Rest position: furthest window from centre, worst axis | 0.05 or less | 0.10 or less | more than 0.10, unless CALIBRATE |
 | Rest position: spread between windows, worst axis | 0.04 or less | 0.08 or less | more than 0.08 |
@@ -77,7 +79,7 @@ Calibrated on real controllers; the tests compare the numbers with the original 
 | L2, R2 | a press reaches 250, and it returns to exactly 0 | | no press reaches 250, or it stays above 5 |
 
 - **Motion:** FAIL when a sensor is frozen (not one count of noise in step A), gravity does not read 0.8 to 1.2 g, or one axis stays dead while the others move. An axis works from 120 degrees per s or 0.5 g, as in dualshock-tools. Drift above 20 or noise above 2 degrees per s is only CHECK: those two are first guesses (a working DS4 read 1.6 and 0.3).
-- **Vibration, lights, headphone jack:** FAIL when you answered no. The DS5 must also notice the plug; on a DS4 that signal is not confirmed, so it is only a remark. None of these, nor motion, changes a stick verdict. Recordings from before these steps have no such lines.
+- **Vibration, lights, headphone jack:** FAIL when you answered no. A tone that could not be played is NOT TESTED, with the reason: no sound output found, microphone not allowed, started too late, or Chrome's own error. The DS5 must also notice the plug; on a DS4 that signal is not confirmed, so it is only a remark. None of these, nor motion, changes a stick verdict. Recordings from before these steps have no such lines.
 - **CALIBRATE:** the stick lands off centre, but in the same spot from every direction (mean more than 0.04 away, spread 0.03 or less). For the rest position: more than 0.05 and up to 0.30 from centre, spread 0.03 or less; beyond 0.30 it fails, check that the module is seated. Landings are timed from the stick's own rest spot, but reported from absolute centre. That is centre calibration, not wear.
 - **Worn centring:** the stick comes to rest in a different place after each use. Calibration cannot fix that.
 - **Press force varies:** some trigger presses reached 250 and some did not. Not a fail.

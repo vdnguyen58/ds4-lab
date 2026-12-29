@@ -34,7 +34,7 @@ function build(a, meta, detail, positions) {
     L.push(`${name} STICK: ${s.verdict}`);
     const at = position.windows.map(w => `(${f2(w.x)},${f2(w.y)})`), cut = at.length > positions;
     L.push(`  rest position: ${position.v} | ${position.drift ? `${Math.round(position.drift * 100)}% OFF CENTRE with hands off, ` : ''}${at.length} windows, ${position.sec.toFixed(0)} s${position.spread === undefined ? '' : `, worst ${position.worst.toFixed(3)}, spread ${position.spread.toFixed(3)} (${position.axis})`}${position.worn ? `, worn centring${detail ? ': rests in a different place after each use' : ''}` : ''}${position.unseated ? ', TOO FAR OFF to calibrate, check the module is seated' : ''}${want('worst 0.05 or less, spread 0.04 or less')}${at.length && positions && full(position) ? ` | ${at.slice(0, positions).join(' ')}${cut ? ' ...' : ''}` : ''}`);
-    L.push(`  rest jitter: ${rest.v} | ${rest.rate.toFixed(2)} per s, range ${rest.range}${detail ? ` (${rest.median ? 'median' : '90th percentile'} of ${rest.slices} slices)` : ''}${full(rest) ? `, ${rest.sec.toFixed(0)} s` : ''}${want('0.3 per s or less, 3 counts or less, 10 s or more')}`);
+    L.push(`  rest jitter: ${rest.v} | ${rest.rate.toFixed(2)} per s${detail ? ` (${rest.big.toFixed(2)} of 4 counts or more)` : ''}, range ${rest.range}${detail ? ` (${rest.median ? 'median' : '90th percentile'} of ${rest.slices} slices)` : ''}${full(rest) ? `, ${rest.sec.toFixed(0)} s` : ''}${want('0.3 per s or less, 3 counts or less, 10 s or more')}`);
     L.push(`  landing: ${landing.v} | ${landing.land.length} of ${landing.pushes}${landing.worst === undefined ? '' : `, worst ${landing.worst.toFixed(3)}${detail || ['CALIBRATE', 'FAIL'].includes(landing.v) ? `, mean (${f2(landing.mean[0])}, ${f2(landing.mean[1])})` : ''}${full(landing) ? `, spread ${landing.spread.toFixed(3)}` : ''}${landing.offset ? ', SAME SPOT' : ''}`}${want('0.05 or less')}`);
     if (detail && landing.land.length) L.push('    ' + landing.land.map(q => `${q.from}(${f2(q.x)},${f2(q.y)})`).join(' '));
     const dirs = Object.entries(twitch.dirs).sort((p, q) => q[1] - p[1]);
@@ -60,7 +60,7 @@ function build(a, meta, detail, positions) {
     // Those with the same result and nothing to add share a line.
     const lines = new Map();
     for (const [name, c] of [['VIBRATION', a.vibration], ['LIGHTS', a.lights], ['HEADPHONE JACK', a.headphones]]) {
-      const end = `: ${c.v}${c.bad.length ? ` | ${c.bad.map(p => PART_NAME[p]).join(', ')}` : c.undetected ? ' | plays, but plugging in was not detected' : ''}`;
+      const end = `: ${c.v}${c.bad.length ? ` | ${c.bad.map(p => PART_NAME[p]).join(', ')}` : c.undetected ? ' | plays, but plugging in was not detected' : ''}${c.note ? `${c.bad.length ? ', ' : ' | '}${c.note}` : ''}`;
       lines.set(end, [...(lines.get(end) ?? []), name]);
     }
     for (const [end, names] of lines) L.push(names.join(', ') + end);

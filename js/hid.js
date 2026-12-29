@@ -15,8 +15,8 @@ async function readBoard(d) {
 }
 
 export class Controller {
-  constructor({ onSample, onChange, onProblem = () => {}, tone = ds4Tone }) {
-    Object.assign(this, { onSample, onChange, onProblem, tone, device: null, opening: null, edge: null, family: 'ds4', details: null, board: '', bus: 'USB', error: '', supported: 'hid' in navigator });
+  constructor({ onSample, onChange, onProblem = () => {}, onTone = () => {}, tone = ds4Tone }) {
+    Object.assign(this, { onSample, onChange, onProblem, onTone, tone, device: null, opening: null, edge: null, family: 'ds4', details: null, board: '', bus: 'USB', error: '', supported: 'hid' in navigator });
     this.count = 0; this.windowStart = 0; this.rate = 0; this.lastReport = -1e9;
     this.playing = 'off'; this.stopTone = null; this.tones = 0; this.outputs = Promise.resolve();
     this.listener = e => this.report(e);
@@ -74,17 +74,20 @@ export class Controller {
     clearTimeout(this.quiet);
     this.tones++;
     if (this.playing === 'tone') { this.stopTone?.(); this.stopTone = null; if (this.family === 'ds5') await this.audio('stop'); }
-    if (name === 'tone' && this.details?.clone) { await this.play('off'); throw new Error('No tone: this may be a clone, and those can block when asked.'); }
+    if (name === 'tone' && this.details?.clone) { await this.play('off'); this.onTone('possible clone, so no tone was sent'); throw new Error('No tone: this may be a clone, and those can block when asked.'); }
     this.playing = name;
     await d.sendReport(OUTPUT_REPORT[this.family], outputBytes(this.family, name));
-    if (name === 'tone') { if (this.family === 'ds5') { await this.audio('route'); await this.audio('start'); } else this.startTone(); }
+    if (name === 'tone') { if (this.family === 'ds5') { this.onTone('the controller refused the tone'); await this.audio('route'); await this.audio('start'); this.onTone(''); } else this.startTone(); }
     if (['heavy', 'light', 'tone'].includes(name)) this.quiet = setTimeout(() => { if (this.playing === name) this.output('off').catch(() => {}); }, 4000); // whatever happens to the page
   }
 
   // Not waited for: Chrome may be asking for permission, and 'off' must never wait behind that.
+  // onTone gets what became of the latest tone: a reason why it did not play, or nothing when it did.
   startTone() {
-    const mine = this.tones;
-    this.tone().then(stop => { if (mine === this.tones) this.stopTone = stop; else stop(); }, e => { if (this.device) this.onProblem(e.message); });
+    const mine = this.latest = this.tones;
+    this.onTone('the tone started too late');
+    this.tone().then(stop => { if (mine === this.tones) { this.stopTone = stop; this.onTone(''); } else stop(); },
+      e => { if (!this.device) return; if (mine === this.latest) this.onTone(e.short ?? 'the tone could not be played'); this.onProblem(e.message); });
   }
 
   audio(what) { const command = new Uint8Array(63); command.set(TONE[what]); return this.device.sendFeatureReport(ASK, command); }

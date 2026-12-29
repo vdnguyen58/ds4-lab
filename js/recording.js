@@ -7,6 +7,7 @@ export class Recording {
     this.n = 0;
     this.capacity = capacity;
     this.family = 'ds4'; // or 'ds5': which buttons and touchpad size the analysis expects
+    this.model = undefined; // 'V1' or 'V2' for a DS4: only a V2 is a USB sound card
     this.skipped = []; // markers of step attempts that were skipped or disturbed; the analysis prefers other attempts
     this.motion = false; // recordings from before the motion test have no motion data
     this.answers = {};   // what the person saw, felt and heard: { vibrationLeft: true, ... }

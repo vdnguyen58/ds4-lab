@@ -88,11 +88,24 @@ test('a possible clone gets no tone, and Bluetooth gets nothing', async () => {
 });
 
 test('DS4 tone: waiting for Chrome never blocks off, and a tone that starts too late is stopped', async () => {
-  const { Controller } = await import('../js/hid.js'), pad = fakeDs5({ pid: 0x09cc }), problems = []; let started, stopped = 0;
-  const c = new Controller({ onSample() {}, onChange() {}, onProblem: p => problems.push(p), tone: () => new Promise((ok, no) => { started = { ok: () => ok(() => stopped++), no }; }) });
+  const { Controller } = await import('../js/hid.js'), pad = fakeDs5({ pid: 0x09cc }), problems = [], tones = []; let started, stopped = 0;
+  const c = new Controller({ onSample() {}, onChange() {}, onProblem: p => problems.push(p), onTone: p => tones.push(p), tone: () => new Promise((ok, no) => { started = { ok: () => ok(() => stopped++), no }; }) });
   await c.open(pad);
   await c.output('tone'); await c.output('off'); assert.deepEqual([...pad.reports.at(-1)].slice(0, 9), [5, 3, 0, 0, 0, 0, 0, 0, 64]);
   started.ok(); await new Promise(r => setTimeout(r)); assert.equal(stopped, 1);
   await c.output('tone'); started.ok(); await new Promise(r => setTimeout(r)); assert.equal(stopped, 1); await c.output('off'); assert.equal(stopped, 2);
-  await c.output('tone'); started.no(new Error('no sound output')); await new Promise(r => setTimeout(r)); assert.deepEqual(problems, ['no sound output']); await c.close();
+  await c.output('tone'); started.no(Object.assign(new Error('no sound output'), { short: 'none' })); await new Promise(r => setTimeout(r)); assert.deepEqual(problems, ['no sound output']); await c.close();
+  assert.deepEqual(tones, ['the tone started too late', 'the tone started too late', '', 'the tone started too late', 'none']);
+});
+test('DS4 tone: says which part went wrong', async t => {
+  const { ds4Tone } = await import('../js/outputs.js'), old = Object.getOwnPropertyDescriptor(globalThis, 'navigator'); let devices = [], deny = false, sinkError = null;
+  const node = { connect: x => x, gain: {}, frequency: {}, start() {} };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: { getUserMedia: async () => { if (deny) throw new Error('denied'); return { getTracks: () => [] }; }, enumerateDevices: async () => devices } } });
+  globalThis.AudioContext = class { state = 'running'; createOscillator() { return node; } createGain() { return node; } createMediaStreamDestination() { return node; } async resume() {} close() {} };
+  globalThis.Audio = class { pause() {} async play() {} async setSinkId() { if (sinkError) throw sinkError; } };
+  t.after(() => { delete globalThis.AudioContext; delete globalThis.Audio; if (old) Object.defineProperty(globalThis, 'navigator', old); else delete globalThis.navigator; });
+  devices = [{ kind: 'audiooutput', deviceId: 'a', label: 'Speakers' }]; await assert.rejects(ds4Tone(), e => e.short === 'no sound output found' && /It lists: Speakers\./.test(e.message));
+  devices.push({ kind: 'audiooutput', deviceId: 'b', label: 'Wireless Controller (054c:09cc)' }); assert.equal(typeof await ds4Tone(), 'function');
+  sinkError = new Error('sink gone'); await assert.rejects(ds4Tone(), e => e.short === 'the tone could not be played: sink gone');
+  deny = true; await assert.rejects(ds4Tone(), e => e.short === 'microphone not allowed');
 });

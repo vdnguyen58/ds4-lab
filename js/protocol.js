@@ -2,7 +2,7 @@
 // and countdowns run on the controller's own timestamps and keep working when the tab is in the background.
 
 import { STEPS, stepById, marker } from './steps.js';
-import { nv, dirOf, pressed, buttonsOf, TOUCH, MOTION, median, restSpot } from './analysis.js';
+import { nv, dirOf, pressed, buttonsOf, TOUCH, MOTION, median, restSpot, hasUsbAudio } from './analysis.js';
 
 const radius = (s, off) => Math.hypot(nv(s.v[off]), nv(s.v[off + 1]));
 const untouched = s => !pressed(s.b).length && s.b[3] <= 20 && s.b[4] <= 20 && radius(s, 0) < 0.25 && radius(s, 2) < 0.25;
@@ -174,14 +174,15 @@ const lamps = family => asker([['lightBar', 'Light bar goes RED, GREEN, BLUE: ye
   ...(family === 'ds5' ? [['playerLights', 'The 5 small lights under the touchpad blink: yes or no', [['players', 500], ['off', 500]]], ['muteLight', 'The Mute button blinks: yes or no', [['mute', 500], ['off', 500]]]] : [])], true);
 
 // The controller itself reports when something is plugged in. "Yes" goes on without that.
-function headphones(family) {
+// A V1 cannot play the tone, so there only the plug is checked.
+function headphones(family, model) {
   let plugged = false, held = 0xff; const listen = asker([['sound', 'You hear a tone in the headphones: yes or no', [['tone', 1200], ['off', 200]],
     family === 'ds4' ? '. If Chrome asks for the microphone, allow it, then press Triangle' : '']]);
   return (t, s, said) => {
     if (plugged) return listen(t, s, said);
     const keys = s.b[0] & 0xe0, answer = said ?? KEY[keys & ~held]; held = keys;
     if (!s.jack && answer !== true) return { prompt: 'Plug headphones into the controller', detail: 'No headphones: Skip this step. Plugged in, but nothing happens: Cross', ask: true, progress: 0 };
-    plugged = true; return { prompt: 'Listen...', progress: 0.3, answer: ['jackDetected', !!s.jack] };
+    plugged = true; return { prompt: 'Listen...', progress: 0.3, answer: ['jackDetected', !!s.jack], done: !hasUsbAudio(model) };
   };
 }
 
@@ -191,13 +192,13 @@ const RUNNERS = {
   'D-left': () => sweeps(0, 'LEFT stick'), 'D-right': () => sweeps(2, 'RIGHT stick'),
   'E-left': () => clicks(0x40, 'L3'), 'E-right': () => clicks(0x80, 'R3'),
   'F-buttons': buttons, 'F-triggers': triggers, 'F-release': release, G: touchpad,
-  H: motion, I: shake, J: lamps, K: headphones,
+  H: motion, I: shake, J: lamps, K: (f, a, spots, bias, model) => headphones(f, model),
 };
 
 export class Protocol {
   // onEvent(type, stepId, marker): 'start', 'done', 'skipped', 'restart' for steps, 'finished' for the whole run.
   // Also 'answer'(name, value). onOutput(name): what the controller has to play from now on, see outputs.js.
-  constructor(onEvent = () => {}, onOutput = () => {}) { this.onEvent = onEvent; this.onOutput = onOutput; this.out = 'off'; this.family = 'ds4'; this.reset(); }
+  constructor(onEvent = () => {}, onOutput = () => {}) { this.onEvent = onEvent; this.onOutput = onOutput; this.out = 'off'; this.family = 'ds4'; this.model = undefined; this.reset(); }
 
   // Forget everything, for a new recording.
   reset() { this.queue = []; this.step = null; this.attempts = {}; this.outcome = {}; this.view = null; this.rest = []; this.drifts = {}; this.spots = {}; this.bias = undefined; this.answers = {}; this.said = undefined; this.play('off'); }
@@ -225,7 +226,7 @@ export class Protocol {
     this.attempts[id] = (this.attempts[id] ?? -1) + 1;
     this.play('off'); this.said = undefined;
     if (id === 'A') this.rest = [];
-    this.run = RUNNERS[id](this.family, this.attempts[id], this.spots, this.bias);
+    this.run = RUNNERS[id](this.family, this.attempts[id], this.spots, this.bias, this.model);
     this.view = { prompt: this.step.title, detail: '', progress: 0 };
     this.onEvent(type, id, this.marker);
   }

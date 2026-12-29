@@ -43,13 +43,24 @@ test('#4 session 8: a new right stick with the old centre stored needs calibrati
 test('#17 session 6: both sticks are worn, the motion sensors work', () => {
   const a = review('ds4-17-session-6'), l = a.left.checks, r = a.right.checks, m = a.motion;
   assert.deepEqual([a.left.verdict, a.right.verdict], ['REPLACE', 'REPLACE']);
-  assert.deepEqual([l.position.v, l.rest.v, l.landing.v, l.twitch.v], ['OK', 'OK', 'OK', 'FAIL']); near(l.twitch.rate, 13.8, 0.1);
-  assert.deepEqual([r.rest.v, r.twitch.v], ['FAIL', 'FAIL']); near(r.rest.rate, 15.65, 0.1);
+  assert.deepEqual([l.position.v, l.rest.v, l.landing.v, l.twitch.v], ['OK', 'FAIL', 'OK', 'FAIL']); near(l.twitch.rate, 13.8, 0.1);
+  near(l.rest.rate, 2.39, 0.02); near(l.rest.big, 0.05); assert.equal(l.rest.range, 3); // only 3-count flicker: the reason for counting those
+  assert.deepEqual([r.rest.v, r.twitch.v], ['FAIL', 'FAIL']); near(r.rest.big, 15.65, 0.1); near(r.rest.rate, 34.12, 0.1);
   assert.equal(m.v, 'OK'); near(m.gravity, 0.99); near(m.drift, 1.6, 0.1); near(m.noise, 0.28, 0.01); assert.deepEqual(m.missing, []);
+});
+test('#19 session 17: a V1 is no USB sound card, so hearing nothing says nothing about its jack', () => {
+  const rec = load('ds4-19-session-17'); rec.answers = { vibrationLeft: true, vibrationRight: true, lightBar: true, jackDetected: true, sound: false }; // as saved
+  assert.equal(analyze(rec).headphones.v, 'FAIL', 'without the model it is a plain no');
+  rec.model = 'V1'; const a = analyze(rec), text = reportText(a, { label: '19' });
+  assert.match(text, /^HEADPHONE JACK: NOT TESTED \| V1 does not play USB audio on this computer, plug detected$/m); assert.ok(text.length < 1000);
+  assert.deepEqual([a.vibration.v, a.lights.v, a.motion.v], ['OK', 'OK', 'OK']);
+});
+test('healthy sticks have next to no 3-count spikes at rest', () => {
+  for (const [name, ...sides] of [['ds5-healthy-session-4', 'left', 'right'], ['ds4-4-session-1', 'left'], ['ds4-4-session-2', 'left']]) for (const s of sides) assert.ok(analyze(load(name))[s].checks.rest.rate <= 0.1, name);
 });
 test('the CSV export with motion data gives back the same file', () => assert.equal(exportText({ label: '' }, load('ds4-17-session-6'), 'csv'), text('ds4-17-session-6')));
 test('every real recording keeps its verdicts', () => {
-  for (const [name, ...want] of [['ds4-4-session-1', 'BORDERLINE', 'REPLACE'], ['ds4-4-session-2', 'PASS', 'REPLACE'], ['ds4-10-session-3', 'REPLACE', 'REPLACE'], ['ds5-worn-left-session-3', 'REPLACE', 'BORDERLINE'], ['ds5-healthy-session-4', 'PASS', 'PASS']]) {
+  for (const [name, ...want] of [['ds4-4-session-1', 'BORDERLINE', 'REPLACE'], ['ds4-4-session-2', 'PASS', 'REPLACE'], ['ds4-10-session-3', 'REPLACE', 'REPLACE'], ['ds4-17-session-6', 'REPLACE', 'REPLACE'], ['ds4-19-session-17', 'REPLACE', 'BORDERLINE'], ['ds5-worn-left-session-3', 'REPLACE', 'BORDERLINE'], ['ds5-healthy-session-4', 'PASS', 'PASS']]) {
     const a = analyze(load(name)); assert.deepEqual([a.left.verdict, a.right.verdict], want, name);
   }
 });

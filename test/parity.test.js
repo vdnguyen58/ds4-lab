@@ -31,8 +31,8 @@ function compare(rec) {
   for (const [off, mask] of [[0, 0x40], [2, 0x80]]) {
     const o = plain(S.stick(idx, off, mask)), seg = [all];
     const rest = A.jitterCheck(rec, v2RestWindows(rec, all, off), off, mask), land = A.landingCheck(rec, seg, off), tw = A.twitchCheck(rec, seg, off), ci = A.circleCheck(rec, seg, off), cl = A.clickCheck(rec, seg, mask);
-    assert.deepEqual([rest.sec, rest.rate], [o.restSec, o.restSpikeRate], 'rest');
-    if (!rest.median && rest.sec >= 10) assert.deepEqual([rest.v, rest.range], [o.restV, o.restP90], 'rest range'); // the port uses the median below 20 slices and needs 10 s, on purpose
+    assert.deepEqual([rest.sec, rest.big], [o.restSec, o.restSpikeRate], 'rest'); assert.ok(rest.rate >= rest.big);
+    if (!rest.median && rest.sec >= 10) { assert.equal(rest.range, o.restP90, 'rest range'); if (rest.rate === rest.big && rest.rate <= 1) assert.equal(rest.v, o.restV, 'rest'); } // on purpose, the port uses the median below 20 slices, needs 10 s, counts spikes from 3 counts on and fails above 1 per s
     assert.deepEqual(plain([land.v, land.pushes, land.land, land.worst, land.mean, land.spread, land.offset]), plain([o.landV, o.pushes, o.land, o.worst, o.mean, o.spread, o.offset]), 'landing');
     assert.deepEqual([tw.v, tw.sec, tw.spikes, tw.rate, tw.dirs], [o.twitchV, o.pushedSec, o.spikes, o.spikeRate, o.spikeDirs], 'twitch');
     assert.equal(ci.v, o.circV, 'circle');

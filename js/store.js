@@ -37,7 +37,7 @@ export class Store {
     for (const c of chunks) if (c.from === rec.n) rec.append(c);
     rec.skipped = meta.skipped || [];
     rec.answers = meta.answers ?? {};
-    rec.family = meta.device?.family ?? 'ds4';
+    rec.family = meta.device?.family ?? 'ds4'; rec.model = meta.device?.model;
     return { meta, rec };
   }
 

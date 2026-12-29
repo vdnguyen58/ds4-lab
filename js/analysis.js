@@ -24,7 +24,8 @@ export const REST_POSITION = {
   agree: 0.03,                          // average rest and average landing count as the same place
   minWindows: 3, minSec: 20,
 };
-export const REST_JITTER = { rateOk: 0.3, rateFail: 2, rangeOk: 3, rangeFail: 5, p90Slices: 20, minSec: 10 };
+// Rates are out-and-back spikes of 3+ counts per second. Healthy sticks have 0 to 0.1, worn ones 1.6 or more (#16, #17).
+export const REST_JITTER = { rateOk: 0.3, rateFail: 1, rangeOk: 3, rangeFail: 5, p90Slices: 20, minSec: 10 };
 
 export const nv = c => (c - 128) / 127;
 export const median = a => med(a);
@@ -133,11 +134,11 @@ function stickData(rec, [from, to], off, centre = [0, 0]) {
 const range = (V, a, b) => { let lo = 255, hi = 0; for (let k = a; k < b; k++) { if (V[k] < lo) lo = V[k]; if (V[k] > hi) hi = V[k]; } return hi - lo; };
 
 // Rest jitter, in the given windows without 500 ms around this stick's own L3/R3 clicks (the thumb moves the stick while
-// clicking): out-and-back spikes (4+ counts away and straight back) per second, and the range in 0.5 s slices. A thumb
+// clicking): out-and-back spikes (3+ counts away and straight back) per second, and the range in 0.5 s slices. A thumb
 // moves the stick smoothly; a bouncing wiper flips back and forth. With few slices the 90th percentile is the worst
-// slice and one bump would fail a stick, so then it is the median.
+// slice and one bump would fail a stick, so then it is the median. big: only the spikes of 4+ counts, which is what v2 counted.
 export function jitterCheck(rec, segs, off, clickMask) {
-  const L = REST_JITTER, slices = []; let samples = 0, spikes = 0;
+  const L = REST_JITTER, slices = []; let samples = 0, spikes = 0, bigSpikes = 0;
   for (const [from, to] of segs) {
     const near = new Uint8Array(to - from);
     for (let j = Math.max(0, from - 125), filled = 0; j < Math.min(rec.n, to + 125); j++) if (rec.b[j * 5 + 1] & clickMask) {
@@ -148,14 +149,14 @@ export function jitterCheck(rec, segs, off, clickMask) {
     const { X, Y, n } = stickData(rec, [from, to], off);
     for (let q = 1; q < n - 1; q++) {
       if (near[q]) continue; samples++;
-      for (const V of [X, Y]) { const d1 = V[q] - V[q - 1], d2 = V[q + 1] - V[q]; if (Math.abs(d1) >= 4 && Math.abs(d2) >= 4 && Math.sign(d1) !== Math.sign(d2) && Math.abs(V[q + 1] - V[q - 1]) <= 2) spikes++; }
+      for (const V of [X, Y]) { const d1 = V[q] - V[q - 1], d2 = V[q + 1] - V[q]; const size = Math.min(Math.abs(d1), Math.abs(d2)); if (size >= 3 && Math.sign(d1) !== Math.sign(d2) && Math.abs(V[q + 1] - V[q - 1]) <= 2) { spikes++; if (size >= 4) bigSpikes++; } }
     }
     for (let q = 0; q + 125 <= n; q += 125) if (!near.subarray(q, q + 125).includes(1)) slices.push(Math.max(range(X, q, q + 125), range(Y, q, q + 125)));
   }
   slices.sort((p, q) => p - q);
-  const n = slices.length, median = n < L.p90Slices, sec = samples / HZ, rate = samples ? spikes / sec : 0;
+  const n = slices.length, median = n < L.p90Slices, sec = samples / HZ, rate = samples ? spikes / sec : 0, big = samples ? bigSpikes / sec : 0;
   const spread = n ? slices[Math.floor(n * (median ? 0.5 : 0.9))] : 0;
-  return { v: sec < L.minSec ? 'INSUFFICIENT' : (rate > L.rateFail || spread > L.rangeFail) ? 'FAIL' : (rate > L.rateOk || spread > L.rangeOk) ? 'BORDERLINE' : 'OK', sec, rate, range: spread, slices: n, median };
+  return { v: sec < L.minSec ? 'INSUFFICIENT' : (rate > L.rateFail || spread > L.rangeFail) ? 'FAIL' : (rate > L.rateOk || spread > L.rangeOk) ? 'BORDERLINE' : 'OK', sec, rate, big, range: spread, slices: n, median };
 }
 
 // Landings after release: median from 150 ms after dropping below 0.2, steady within 3 counts for 200 ms or more.
@@ -362,10 +363,18 @@ export const PARTS = {
   headphones: { step: 'K', parts: { ds4: ['sound'], ds5: ['jackDetected', 'sound'] } },
 };
 export const PART_NAME = { vibrationLeft: 'left motor', vibrationRight: 'right motor', lightBar: 'light bar', playerLights: 'player lights', muteLight: 'mute light', jackDetected: 'jack not detected', sound: 'no sound' };
+// A tone that never reached the controller says nothing about its jack: answers.toneProblem tells why it did not play, and is
+// empty when it did. A V1 is no USB sound card at all: it has one USB interface, for buttons, where a V2 also has three for audio.
+export const hasUsbAudio = model => model !== 'V1';
 export function answerCheck(rec, name) {
   const parts = PARTS[name].parts[rec.family] ?? PARTS[name].parts.ds4, got = rec.answers ?? {};
+  if (name === 'headphones') {
+    const silent = !hasUsbAudio(rec.model), why = silent ? `V1 does not play USB audio on this computer${got.jackDetected === undefined ? '' : `, plug ${got.jackDetected ? '' : 'not '}detected`}` : got.sound === false && got.toneProblem;
+    if (why && !(parts.includes('jackDetected') && got.jackDetected === false)) return { v: 'NOT TESTED', bad: [], open: ['sound'], undetected: false, note: why };
+  }
   const bad = parts.filter(p => got[p] === false), open = parts.filter(p => got[p] === undefined);
-  return { v: bad.length ? 'FAIL' : open.length ? 'NOT TESTED' : 'OK', bad, open, undetected: name === 'headphones' && got.sound === true && got.jackDetected === false };
+  return { v: bad.length ? 'FAIL' : open.length ? 'NOT TESTED' : 'OK', bad, open, undetected: name === 'headphones' && got.sound === true && got.jackDetected === false,
+    note: name === 'headphones' && got.sound === false && got.toneProblem === '' ? 'the tone played, but was not heard' : '' };
 }
 
 const RANK = { FAIL: 4, CALIBRATE: 3, BORDERLINE: 2, INSUFFICIENT: 1, OK: 0 };

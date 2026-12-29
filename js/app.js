@@ -26,6 +26,7 @@ const protocol = new Protocol((type, id, marker) => {
 }, name => controller.output(name).catch(e => message(e.message)));
 const controller = new Controller({
   onProblem: text => message(text),
+  onTone: problem => { if (recorder.rec && protocol.running) recorder.rec.answers = { ...recorder.rec.answers, toneProblem: problem }; },
   onChange: () => {
     if (!controller.device) unplugged(); else { ui.setFamily(controller.family); live = null; }
     if (controller.edge) message(EDGE_MESSAGE); else if ($('message').textContent === EDGE_MESSAGE) message();
@@ -48,7 +49,7 @@ async function start(label = $('label').value) {
   if (recorder.active) throw new Error('Already collecting. Stop first.');
   if (!controller.device) throw new Error('Connect the controller first.');
   $('label').value = label = String(label).trim();
-  protocol.reset(); protocol.family = controller.family; ui.resetTraces(); autoStop = false; finished = false;
+  protocol.reset(); protocol.family = controller.family; protocol.model = controller.info().model; ui.resetTraces(); autoStop = false; finished = false;
   await recorder.start(label, controller.info());
   sameController = true; shown = { meta: recorder.meta, rec: recorder.rec };
   render(); refresh(); await listSessions();
