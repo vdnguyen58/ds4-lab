@@ -76,7 +76,7 @@ Calibrated on real controllers; the tests compare the numbers with the original 
 | L3, R3: chatter edges | 0 | 1 | 2 or more |
 | L2, R2 | a press reaches 250, and it returns to exactly 0 | | no press reaches 250, or it stays above 5 |
 
-- **Motion:** FAIL when a sensor is frozen (not one count of noise in step A), gravity does not read 0.8 to 1.2 g, or one axis stays dead while the others move. An axis works from 120 degrees per s or 0.5 g, as in dualshock-tools. Drift above 20 or noise above 2 degrees per s is only CHECK: those two are first guesses.
+- **Motion:** FAIL when a sensor is frozen (not one count of noise in step A), gravity does not read 0.8 to 1.2 g, or one axis stays dead while the others move. An axis works from 120 degrees per s or 0.5 g, as in dualshock-tools. Drift above 20 or noise above 2 degrees per s is only CHECK: those two are first guesses (a working DS4 read 1.6 and 0.3).
 - **Vibration, lights, headphone jack:** FAIL when you answered no. The DS5 must also notice the plug; on a DS4 that signal is not confirmed, so it is only a remark. None of these, nor motion, changes a stick verdict. Recordings from before these steps have no such lines.
 - **CALIBRATE:** the stick lands off centre, but in the same spot from every direction (mean more than 0.04 away, spread 0.03 or less). For the rest position: more than 0.05 and up to 0.30 from centre, spread 0.03 or less; beyond 0.30 it fails, check that the module is seated. Landings are timed from the stick's own rest spot, but reported from absolute centre. That is centre calibration, not wear.
 - **Worn centring:** the stick comes to rest in a different place after each use. Calibration cannot fix that.

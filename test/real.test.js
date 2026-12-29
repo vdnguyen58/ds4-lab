@@ -15,7 +15,7 @@ function load(name) {
   const rec = new Recording(); rec.family = name.slice(0, 3);
   for (const line of text(name).split('\n').slice(1)) {
     const c = line.split(','), n = c.slice(0, 13).map(Number), [id, attempt] = c[13].split('#');
-    rec.push(n[0], { v: n.slice(1, 5), b: n.slice(5, 10), tp: n.slice(10, 13) }, id ? marker(stepById(id).code, attempt - 1) : 0);
+    rec.push(n[0], { v: n.slice(1, 5), b: n.slice(5, 10), tp: n.slice(10, 13), m: c.length > 14 ? c.slice(14, 20).map(Number) : undefined }, id ? marker(stepById(id).code, attempt - 1) : 0);
   }
   return rec;
 }
@@ -40,6 +40,14 @@ test('#4 session 8: a new right stick with the old centre stored needs calibrati
   assert.equal(landing.land.length, 8); assert.equal(landing.pushes, 8); assert.ok(landing.spread <= 0.01); near(landing.worst, 0.142);
   assert.ok(!a.redo.includes('B-right')); assert.notEqual(a.left.verdict, 'REPLACE');
 });
+test('#17 session 6: both sticks are worn, the motion sensors work', () => {
+  const a = review('ds4-17-session-6'), l = a.left.checks, r = a.right.checks, m = a.motion;
+  assert.deepEqual([a.left.verdict, a.right.verdict], ['REPLACE', 'REPLACE']);
+  assert.deepEqual([l.position.v, l.rest.v, l.landing.v, l.twitch.v], ['OK', 'OK', 'OK', 'FAIL']); near(l.twitch.rate, 13.8, 0.1);
+  assert.deepEqual([r.rest.v, r.twitch.v], ['FAIL', 'FAIL']); near(r.rest.rate, 15.65, 0.1);
+  assert.equal(m.v, 'OK'); near(m.gravity, 0.99); near(m.drift, 1.6, 0.1); near(m.noise, 0.28, 0.01); assert.deepEqual(m.missing, []);
+});
+test('the CSV export with motion data gives back the same file', () => assert.equal(exportText({ label: '' }, load('ds4-17-session-6'), 'csv'), text('ds4-17-session-6')));
 test('every real recording keeps its verdicts', () => {
   for (const [name, ...want] of [['ds4-4-session-1', 'BORDERLINE', 'REPLACE'], ['ds4-4-session-2', 'PASS', 'REPLACE'], ['ds4-10-session-3', 'REPLACE', 'REPLACE'], ['ds5-worn-left-session-3', 'REPLACE', 'BORDERLINE'], ['ds5-healthy-session-4', 'PASS', 'PASS']]) {
     const a = analyze(load(name)); assert.deepEqual([a.left.verdict, a.right.verdict], want, name);

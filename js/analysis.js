@@ -322,7 +322,7 @@ export const MOTION = {
   dps: 14.31, g: 8192,           // raw counts per degree/s and per g
   perSecond: 120, swing: 0.5,    // an axis works when it turns this fast, or gravity moves this much through it
   gravity: [0.8, 1.2],           // total at rest, in g
-  drift: 20, noise: 2,           // degrees/s at rest that are worth a look. First guesses, no real recordings yet
+  drift: 20, noise: 2,           // degrees/s at rest that are worth a look. First guesses: #17, which works, has 1.6 and 0.3
   deadTurn: 10, deadSwing: 0.05, // an axis that moves less than this while the others work is dead
 };
 const AXES = ['X', 'Y', 'Z'];
