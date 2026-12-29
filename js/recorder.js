@@ -7,7 +7,7 @@ export class Recorder {
   constructor(store, onError = () => {}) { Object.assign(this, { store, onError, active: false, rec: null, meta: null, saved: 0, chain: Promise.resolve() }); }
 
   async start(label, device) {
-    const meta = { label, startedAt: new Date().toISOString(), endedAt: null, device, n: 0, skipped: [] };
+    const meta = { label, startedAt: new Date().toISOString(), endedAt: null, device, n: 0, skipped: [], answers: {} };
     meta.id = await this.store.create(meta);
     Object.assign(this, { meta, rec: Object.assign(new Recording(), { family: device?.family ?? 'ds4' }), saved: 0, shift: 0, joining: false, active: true });
   }
@@ -25,7 +25,7 @@ export class Recorder {
 
   flush() {
     const { rec, meta, saved: from } = this; if (!meta) return this.chain;
-    meta.n = this.saved = rec.n; meta.skipped = [...rec.skipped];
+    meta.n = this.saved = rec.n; meta.skipped = [...rec.skipped]; meta.answers = { ...rec.answers };
     const copy = structuredClone(meta), chunk = rec.n > from ? rec.slice(from, rec.n) : null;
     return this.chain = this.chain.then(() => this.store.save(copy, chunk, from)).catch(e => {
       if (this.rec === rec) this.saved = Math.min(this.saved, from); // save these samples again with the next ones

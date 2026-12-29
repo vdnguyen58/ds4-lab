@@ -2,7 +2,7 @@
 // and countdowns run on the controller's own timestamps and keep working when the tab is in the background.
 
 import { STEPS, stepById, marker } from './steps.js';
-import { nv, dirOf, pressed, buttonsOf, TOUCH, restSpot } from './analysis.js';
+import { nv, dirOf, pressed, buttonsOf, TOUCH, MOTION, median, restSpot } from './analysis.js';
 
 const radius = (s, off) => Math.hypot(nv(s.v[off]), nv(s.v[off + 1]));
 const untouched = s => !pressed(s.b).length && s.b[3] <= 20 && s.b[4] <= 20 && radius(s, 0) < 0.25 && radius(s, 2) < 0.25;
@@ -137,20 +137,75 @@ function touchpad(family) {
   };
 }
 
+// Turn it every way. Each prompt is for an axis that still has to move; one that does not respond makes way after 6 s. Ends by itself when one does not respond.
+const TURNS = ['Tilt it quickly forward and back', 'Turn it quickly left and right, flat like on a table', 'Turn it quickly like a steering wheel', 'Hold it on its left side, then its right side', 'Hold it upside down', 'Point the front straight up, then straight down'];
+const TURN_LIMIT = 45000;
+function motion(family, attempt, spots, bias = [0, 0, 0]) {
+  const lo = Array(6).fill(Infinity), hi = Array(6).fill(-Infinity); let t0 = null, count = 6, since = 0;
+  return (t, s) => {
+    if (t0 === null) t0 = since = t;
+    s.m?.forEach((x, i) => { if (x < lo[i]) lo[i] = x; if (x > hi[i]) hi[i] = x; });
+    const ok = i => i < 3 ? Math.max(hi[i] - bias[i], bias[i] - lo[i]) >= MOTION.perSecond * MOTION.dps : hi[i] - lo[i] >= MOTION.swing * MOTION.g;
+    const left = [0, 1, 2, 3, 4, 5].filter(i => !ok(i)), over = t - t0 >= TURN_LIMIT;
+    if (left.length !== count) { count = left.length; since = t; }
+    return { prompt: left.length ? TURNS[left[Math.floor((t - since) / 6000) % left.length]] : 'Done', detail: `${6 - left.length} of 6 movements seen. ${left.length ? `This ends by itself in ${Math.max(0, Math.ceil((TURN_LIMIT - (t - t0)) / 1000))} s` : ''}`, progress: (6 - left.length) / 6, done: !left.length || over };
+  };
+}
+
+// Plays each part and asks about it. Cross is yes, Circle is no, Triangle plays it again; the page has the same buttons.
+// parts: [answer name, prompt, [[output, ms], ...], extra detail]. loop: the outputs go on until the answer.
+const KEY = { 0x20: true, 0x40: false, 0x80: 'again' };
+function asker(parts, loop = false) {
+  let i = 0, t0 = null, held = 0xff;
+  return (t, s, said) => {
+    t0 ??= t;
+    const [name, prompt, plays, extra = ''] = parts[i], length = plays.reduce((a, p) => a + p[1], 0);
+    let at = t - t0; const ask = at >= length; if (loop) at %= length;
+    let out = 'off'; for (const [o, ms] of plays) { if (at >= 0 && at < ms) out = o; at -= ms; }
+    const keys = s.b[0] & 0xe0, fresh = keys & ~held; held = keys;
+    const answer = !ask ? undefined : said ?? KEY[fresh], view = { prompt, out, ask, progress: i / parts.length, detail: ask ? `Cross: yes. Circle: no. Triangle: again${extra}` : `Wait...${extra}` };
+    if (answer === undefined) return view;
+    t0 = null; if (answer === 'again') return { ...view, ask: false };
+    i++; return { ...view, ask: false, out: 'off', answer: [name, answer], done: i === parts.length, progress: i / parts.length };
+  };
+}
+const shake = () => asker([['vibrationLeft', 'LEFT side shakes hard: yes or no', [['heavy', 800], ['off', 200]]], ['vibrationRight', 'RIGHT side buzzes: yes or no', [['light', 800], ['off', 200]]]]);
+const lamps = family => asker([['lightBar', 'Light bar goes RED, GREEN, BLUE: yes or no', [['red', 700], ['green', 700], ['blue', 700]]],
+  ...(family === 'ds5' ? [['playerLights', 'The 5 small lights under the touchpad blink: yes or no', [['players', 500], ['off', 500]]], ['muteLight', 'The Mute button blinks: yes or no', [['mute', 500], ['off', 500]]]] : [])], true);
+
+// The controller itself reports when something is plugged in. "Yes" goes on without that.
+function headphones(family) {
+  let plugged = false, held = 0xff; const listen = asker([['sound', 'You hear a tone in the headphones: yes or no', [['tone', 1200], ['off', 200]],
+    family === 'ds4' ? '. If Chrome asks for the microphone, allow it, then press Triangle' : '']]);
+  return (t, s, said) => {
+    if (plugged) return listen(t, s, said);
+    const keys = s.b[0] & 0xe0, answer = said ?? KEY[keys & ~held]; held = keys;
+    if (!s.jack && answer !== true) return { prompt: 'Plug headphones into the controller', detail: 'No headphones: Skip this step. Plugged in, but nothing happens: Cross', ask: true, progress: 0 };
+    plugged = true; return { prompt: 'Listen...', progress: 0.3, answer: ['jackDetected', !!s.jack] };
+  };
+}
+
 const RUNNERS = {
   A: handsOff, 'B-left': (f, a, spots) => flicks(0, 'LEFT stick', spots.left), 'B-right': (f, a, spots) => flicks(2, 'RIGHT stick', spots.right),
   'C-left': () => circles(0, 'LEFT stick'), 'C-right': () => circles(2, 'RIGHT stick'),
   'D-left': () => sweeps(0, 'LEFT stick'), 'D-right': () => sweeps(2, 'RIGHT stick'),
   'E-left': () => clicks(0x40, 'L3'), 'E-right': () => clicks(0x80, 'R3'),
   'F-buttons': buttons, 'F-triggers': triggers, 'F-release': release, G: touchpad,
+  H: motion, I: shake, J: lamps, K: headphones,
 };
 
 export class Protocol {
   // onEvent(type, stepId, marker): 'start', 'done', 'skipped', 'restart' for steps, 'finished' for the whole run.
-  constructor(onEvent = () => {}) { this.onEvent = onEvent; this.family = 'ds4'; this.reset(); }
+  // Also 'answer'(name, value). onOutput(name): what the controller has to play from now on, see outputs.js.
+  constructor(onEvent = () => {}, onOutput = () => {}) { this.onEvent = onEvent; this.onOutput = onOutput; this.out = 'off'; this.family = 'ds4'; this.reset(); }
 
   // Forget everything, for a new recording.
-  reset() { this.queue = []; this.step = null; this.attempts = {}; this.outcome = {}; this.view = null; this.rest = []; this.drifts = {}; this.spots = {}; }
+  reset() { this.queue = []; this.step = null; this.attempts = {}; this.outcome = {}; this.view = null; this.rest = []; this.drifts = {}; this.spots = {}; this.bias = undefined; this.answers = {}; this.said = undefined; this.play('off'); }
+
+  play(name = 'off') { if (name !== this.out) { this.out = name; this.onOutput(name); } }
+
+  // yes: true or false, or 'again'.
+  answer(yes) { if (!this.view?.ask) throw new Error('No question is open.'); this.said = yes; }
 
   get running() { return !!this.step; }
   get marker() { return this.step ? marker(this.step.code, this.attempts[this.step.id]) : 0; }
@@ -161,28 +216,32 @@ export class Protocol {
     let id = this.queue.shift();
     // A stick that is far off centre and has no steady rest spot has already failed, and has nothing to flick back to.
     while (id?.startsWith('B-') && this.drifts[id.slice(2)]) { this.outcome[id] = 'skipped'; id = this.queue.shift(); }
-    if (!id) { this.step = null; this.view = null; this.onEvent('finished'); return; }
+    if (!id) { this.step = null; this.view = null; this.play('off'); this.onEvent('finished'); return; }
     this.begin(id);
   }
 
   begin(id, type = 'start') {
     this.step = stepById(id);
     this.attempts[id] = (this.attempts[id] ?? -1) + 1;
+    this.play('off'); this.said = undefined;
     if (id === 'A') this.rest = [];
-    this.run = RUNNERS[id](this.family, this.attempts[id], this.spots);
+    this.run = RUNNERS[id](this.family, this.attempts[id], this.spots, this.bias);
     this.view = { prompt: this.step.title, detail: '', progress: 0 };
     this.onEvent(type, id, this.marker);
   }
 
   feed(t, s) {
     if (!this.step) return 0;
-    const id = this.step.id, m = this.marker, v = this.run(t, s);
+    const id = this.step.id, m = this.marker, v = this.run(t, s, this.said);
+    this.said = undefined;
     if (v.restart) { this.onEvent('skipped', id, m); this.begin(id, 'restart'); this.view.prompt = v.prompt; return 0; }
-    this.view = v;
-    if (id === 'A' && v.mark !== false) this.rest.push(s.v);
+    this.view = v; this.play(v.out);
+    if (v.answer) { const [name, yes] = v.answer; this.answers[name] = yes; this.onEvent('answer', name, yes); }
+    if (id === 'A' && v.mark !== false) this.rest.push(s);
     if (id === 'A' && v.done) for (const [side, off] of [['left', 0], ['right', 2]]) {
-      const spot = restSpot(this.rest.map(v => v[off]), this.rest.map(v => v[off + 1]));
+      const spot = restSpot(this.rest.map(q => q.v[off]), this.rest.map(q => q.v[off + 1]));
       this.drifts[side] = !spot.canFlick; this.spots[side] = spot.steady ? [spot.x, spot.y] : undefined;
+      if (s.m) this.bias = [0, 1, 2].map(i => median(this.rest.map(q => q.m[i])));
     }
     if (v.done) { this.outcome[id] = 'done'; this.onEvent('done', id, m); this.next(); }
     return v.mark === false ? 0 : m;
@@ -206,12 +265,12 @@ export class Protocol {
     this.begin(id);
   }
 
-  cancel() { if (this.step) this.onEvent('skipped', this.step.id, this.marker); this.queue = []; this.step = null; this.view = null; }
+  cancel() { if (this.step) this.onEvent('skipped', this.step.id, this.marker); this.queue = []; this.step = null; this.view = null; this.play('off'); }
 
   current() {
     if (!this.step) return { running: false };
     const { prompt, detail = '', progress = 0, countdown = null } = this.view, i = STEPS.indexOf(this.step);
-    return { running: true, id: this.step.id, title: this.step.title, number: i + 1, of: STEPS.length, attempt: this.attempts[this.step.id] + 1, prompt, detail,
+    return { running: true, id: this.step.id, title: this.step.title, number: i + 1, of: STEPS.length, attempt: this.attempts[this.step.id] + 1, prompt, detail, ask: !!this.view.ask,
       percent: Math.round(Math.max(0, Math.min(1, progress)) * 100), countdown: countdown === null ? null : Math.round(countdown * 10) / 10 };
   }
 }

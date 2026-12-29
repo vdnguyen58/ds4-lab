@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseReport, boardModel } from '../js/parser.js';
 
-const usb = () => { const d = new Uint8Array(63); d.set([1, 2, 3, 4, 0x28, 0x41, 0x02, 200, 9]); d.set([0x05, 0x34, 0xa2, 0x3a, 0x80], 34); return d; };
-const want = { v: [1, 2, 3, 4], b: [0x28, 0x41, 0x02, 200, 9], tp: [1, 0x234, 0x3aa] };
+const usb = () => { const d = new Uint8Array(63); d.set([1, 2, 3, 4, 0x28, 0x41, 0x02, 200, 9]); d.set([0x05, 0x34, 0xa2, 0x3a, 0x80], 34); [-2, 300, 5, -8192, 8192, 1].forEach((x, i) => new DataView(d.buffer).setInt16(12 + i * 2, x, true)); d[29] = 0x3b; return d; };
+const want = { v: [1, 2, 3, 4], b: [0x28, 0x41, 0x02, 200, 9], tp: [1, 0x234, 0x3aa], m: [-2, 300, 5, -8192, 8192, 1], jack: true };
 
 test('USB report 0x01', () => assert.deepEqual(parseReport(0x01, new DataView(usb().buffer)), want));
 test('Bluetooth report 0x11 is the same, 2 bytes later', () => {

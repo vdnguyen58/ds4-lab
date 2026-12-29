@@ -33,6 +33,11 @@
     <p id="step-detail" data-testid="step-detail"></p>
     <p id="step-countdown" data-testid="step-countdown"></p>
     <progress id="step-progress" data-testid="step-progress" max="100" value="0"></progress>
+    <div id="answers" data-testid="answers" class="row" hidden>
+      <button id="answer-yes" data-testid="answer-yes" class="primary">Yes (Cross)</button>
+      <button id="answer-no" data-testid="answer-no">No (Circle)</button>
+      <button id="answer-again" data-testid="answer-again">Again (Triangle)</button>
+    </div>
     <div class="row">
       <button id="redo-step" data-testid="redo-step">Redo this step</button>
       <button id="skip-step" data-testid="skip-step">Skip this step</button>
@@ -81,6 +86,7 @@
         <div id="buttons" data-testid="buttons"></div>
         <canvas id="touch"></canvas>
         <p id="touch-values" data-testid="touch-values" class="values">Touchpad: -</p>
+        <p id="motion-values" data-testid="motion-values" class="values">Motion: -</p>
       </div>
     </div>
   </section>

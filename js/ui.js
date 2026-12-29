@@ -1,5 +1,5 @@
 // Drawing and DOM updates. No state of its own apart from the stick traces.
-import { nv, pressed, buttonsOf, TOUCH } from './analysis.js';
+import { nv, pressed, buttonsOf, TOUCH, MOTION } from './analysis.js';
 import { nameOf } from './parser.js';
 import { STEPS } from './steps.js';
 
@@ -76,6 +76,8 @@ export function showValues(s) {
   for (const [id, i] of [['l2', 3], ['r2', 4]]) { $(id).value = s.b[i]; set($(`${id}-value`), String(s.b[i])); }
   const on = pressed(s.b, 0, family); for (const b in lights) lights[b].classList.toggle('on', on.includes(b));
   set($('touch-values'), `Touchpad: ${s.tp[0] & 1 ? `x ${s.tp[1]} y ${s.tp[2]}` : 'no finger'}${(s.tp[0] & 3) === 3 ? ', 2 fingers' : ''}`);
+  const m = s.m, n = (x, d) => (x >= 0 ? '+' : '') + x.toFixed(d);
+  set($('motion-values'), `Gyro ${m.slice(0, 3).map(x => n(x / MOTION.dps, 0)).join(' ')} deg/s, accel ${m.slice(3).map(x => n(x / MOTION.g, 2)).join(' ')} g. Headphone jack: ${s.jack ? 'plugged in' : 'empty'}`);
 }
 
 // ---------- guide ----------
@@ -87,10 +89,11 @@ export function showGuide(step, outcome) {
   set($('step-prompt'), step.prompt); set($('step-detail'), step.detail);
   set($('step-countdown'), step.countdown === null ? '' : step.countdown.toFixed(step.countdown < 10 ? 1 : 0));
   $('step-progress').value = step.percent;
+  $('answers').hidden = !step.ask;
 }
 
 // ---------- report ----------
-const COLOR = { PASS: 'good', OK: 'good', BORDERLINE: 'warn', CHECK: 'warn', 'CHECK EDGES': 'warn', 'CHECK 2-FINGER': 'warn', 'NOT SEEN': 'warn', INCOMPLETE: 'dim', INSUFFICIENT: 'dim', 'CALIBRATE THEN RETEST': 'cal', CALIBRATE: 'cal', REPLACE: 'bad', FAIL: 'bad' };
+const COLOR = { PASS: 'good', OK: 'good', BORDERLINE: 'warn', CHECK: 'warn', 'CHECK EDGES': 'warn', 'CHECK 2-FINGER': 'warn', 'NOT SEEN': 'warn', INCOMPLETE: 'dim', INSUFFICIENT: 'dim', 'NOT TESTED': 'dim', 'CALIBRATE THEN RETEST': 'cal', CALIBRATE: 'cal', REPLACE: 'bad', FAIL: 'bad' };
 // Colours the verdict words; the text content stays exactly the plain report.
 export function showReport(text) {
   if ($('report').textContent === text) return;

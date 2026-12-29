@@ -10,12 +10,12 @@ import { robot } from './robot.js';
 import { rng } from './simulate.js';
 
 function bench(faults) {
-  const rec = new Recording(), log = [];
-  const p = new Protocol((type, id, m) => { log.push(`${type} ${id ?? ''}`.trim()); if (type === 'skipped') rec.skipped.push(m); });
+  const rec = new Recording(), log = [], played = [];
+  const p = new Protocol((type, id, m) => { log.push(`${type} ${id ?? ''}`.trim()); if (type === 'skipped') rec.skipped.push(m); if (type === 'answer') rec.answers[id] = m; }, name => played.push(name));
   const sample = robot(() => p.current(), faults, rng(7)); let t = 0;
   const tick = (s = sample()) => { const m = p.feed(t, s); rec.push(t, s, m); t += 4; };
   const until = (cond, limit = 400) => { for (let k = 0; k < limit * 250 && !cond(); k++) tick(); assert.ok(cond(), 'stuck at ' + JSON.stringify(p.current())); };
-  return { rec, p, log, tick, until, sample, finish: () => until(() => !p.running), seconds: () => t / 1000 };
+  return { rec, p, log, played, tick, until, sample, finish: () => until(() => !p.running), seconds: () => t / 1000 };
 }
 
 const FAULTS = {
@@ -33,8 +33,8 @@ for (const [name, [faults, left, right, culprit]] of Object.entries(FAULTS)) tes
   assert.deepEqual([a.left.verdict, a.right.verdict], [left, right], text);
   if (culprit) assert.ok(['FAIL', 'CALIBRATE'].includes((left !== 'PASS' ? a.left : a.right).checks[culprit].v), text);
   assert.equal(a.markers, STEPS.length);
-  assert.deepEqual([a.buttons.v, a.l2.v, a.r2.v, a.touch.v], ['OK', 'OK', 'OK', 'OK'], text);
-  if (name === 'healthy') { assert.deepEqual(a.redo, []); assert.ok(b.seconds() < 240, `took ${b.seconds()} s`); }
+  assert.deepEqual([a.buttons.v, a.l2.v, a.r2.v, a.touch.v, a.motion.v, a.vibration.v, a.lights.v, a.headphones.v], Array(8).fill('OK'), text);
+  if (name === 'healthy') { assert.deepEqual(a.redo, []); assert.ok(b.seconds() < 270, `took ${b.seconds()} s`); }
 });
 
 test('landings come only from step B', () => {
@@ -126,4 +126,43 @@ for (const offset of [[-18, 18], [36, 0]]) test(`guided test: a steady stick res
   const a = analyze(b.rec), text = reportText(a);
   assert.equal(b.p.outcome['B-right'], 'done'); assert.deepEqual([a.left.verdict, a.right.verdict], ['PASS', 'CALIBRATE THEN RETEST'], text);
   assert.equal(a.right.checks.landing.land.length, 8); assert.deepEqual(a.redo, []); assert.ok(text.length < 1000);
+});
+
+const only = (steps, faults) => { const b = bench(faults); b.p.start(['A', ...steps]); b.finish(); const a = analyze(b.rec); return { ...b, a, text: reportText(a, {}, true) }; };
+test('motion: a dead axis, a frozen sensor and one that was not turned enough', () => {
+  const ok = only(['H'], {}); assert.equal(ok.a.motion.v, 'OK', ok.text); assert.match(ok.text, /MOTION: OK \| gravity 1\.00 g/); assert.ok(ok.seconds() < 40);
+  const dead = only(['H'], { gyroDead: 1 }); assert.deepEqual([dead.a.motion.v, dead.a.motion.faults], ['FAIL', ['gyro Y dead']]); assert.ok(dead.seconds() < 60, 'the step ends by itself');
+  const frozen = only(['H'], { frozen: 4096 }); assert.equal(frozen.a.motion.v, 'FAIL'); assert.match(frozen.text, /gyroscope frozen, accelerometer frozen/);
+  const still = bench({}); still.p.start(['A', 'H']); still.until(() => still.p.current().id === 'H'); for (let k = 0; k < 600; k++) still.tick({ v: [128, 128, 128, 128], b: [8, 0, 0, 0, 0], tp: [0, 0, 0], m: [k % 2, 0, k % 3, 0, 8192 + k % 2, 0] });
+  still.p.skip(); const a = analyze(still.rec); assert.equal(a.motion.v, 'INSUFFICIENT'); assert.ok(a.redo.includes('H')); assert.match(reportText(a), /MOTION: INSUFFICIENT \| .*not moved/);
+});
+test('motion does not count as stick rest, and does not change the stick verdicts', () => {
+  const b = bench({}); b.p.start(); b.finish(); const a = analyze(b.rec);
+  assert.ok(![...a.left.checks.position.windows, ...a.right.checks.position.windows].some(w => ['H', 'I', 'J', 'K'].includes(w.step)));
+});
+test('outputs: each part is played, answered and switched off', () => {
+  const b = only(['I', 'J', 'K'], { no: ['RIGHT side'] });
+  assert.deepEqual([...new Set(b.played)].sort(), ['blue', 'green', 'heavy', 'light', 'off', 'red', 'tone']); assert.equal(b.played.at(-1), 'off');
+  assert.deepEqual(b.rec.answers, { vibrationLeft: true, vibrationRight: false, lightBar: true, jackDetected: true, sound: true });
+  assert.equal(b.a.vibration.v, 'FAIL'); assert.match(b.text, /VIBRATION: FAIL \| right motor/); assert.match(b.text, /LIGHTS, HEADPHONE JACK: OK/);
+});
+test('outputs stop when a step is skipped, redone or the test ends', () => {
+  for (const end of ['skip', 'redo', 'cancel', 'reset']) { const b = bench({}); b.p.start(['I', 'G']); b.until(() => b.played.at(-1) === 'heavy'); b.p[end](); assert.equal(b.played.at(-1), 'off', end); }
+});
+test('answers from the page: yes, no and again', () => {
+  const b = bench({}), idle = { v: [128, 128, 128, 128], b: [8, 0, 0, 0, 0], tp: [0, 0, 0] }, wait = () => { for (let k = 0; k < 400; k++) b.tick(idle); };
+  b.p.start(['I']); assert.throws(() => b.p.answer(true)); wait(); assert.ok(b.p.current().ask);
+  b.p.answer('again'); wait(); assert.equal(b.played.filter(x => x === 'heavy').length, 2); assert.deepEqual(b.rec.answers, {});
+  b.p.answer(false); wait(); b.p.answer(true); b.tick(idle); assert.equal(b.p.running, false); assert.deepEqual(b.rec.answers, { vibrationLeft: false, vibrationRight: true });
+});
+test('a button held down does not answer', () => {
+  const b = bench({}); b.p.start(['I']); for (let k = 0; k < 1500; k++) b.tick({ v: [128, 128, 128, 128], b: [0x28, 0, 0, 0, 0], tp: [0, 0, 0] }); assert.deepEqual(b.rec.answers, {});
+});
+test('headphones that play without being detected: a remark on a DS4, a fault on a DS5', () => {
+  const b = only(['K'], { jack: true }); assert.equal(b.a.headphones.v, 'OK'); assert.match(b.text, /plugging in was not detected/);
+  b.rec.family = 'ds5'; assert.equal(analyze(b.rec).headphones.v, 'FAIL');
+});
+test('old recordings say 13 steps and have no motion line', () => {
+  const b = bench({}); b.p.start(); b.until(() => b.p.current().id === 'H'); b.p.cancel(); b.rec.motion = false;
+  const a = analyze(b.rec); assert.deepEqual(a.redo, []); assert.match(reportText(a), /13 of 13 steps/); assert.doesNotMatch(reportText(a), /MOTION|VIBRATION/);
 });

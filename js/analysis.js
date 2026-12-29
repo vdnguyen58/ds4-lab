@@ -7,7 +7,7 @@
 // them it gets the whole session and relies on the v2 heuristics. The two rest checks are not from v2: they use every
 // quiet window of the session, because a worn stick comes to rest in a different place after each use.
 
-import { STEPS, markerStep } from './steps.js';
+import { STEPS, OLD_STEPS, markerStep } from './steps.js';
 
 const HZ = 250; // the DS4 report rate over USB, taken for the DS5 too; v2 counts time in samples at this rate
 
@@ -27,6 +27,7 @@ export const REST_POSITION = {
 export const REST_JITTER = { rateOk: 0.3, rateFail: 2, rangeOk: 3, rangeFail: 5, p90Slices: 20, minSec: 10 };
 
 export const nv = c => (c - 128) / 127;
+export const median = a => med(a);
 const med = a => { const s = Array.from(a).sort((p, q) => p - q); return s[s.length >> 1]; };
 const DIRS = ['R', 'UR', 'U', 'UL', 'L', 'DL', 'D', 'DR'];
 export const dirOf = (x, y) => DIRS[((Math.round(Math.atan2(-y, x) * 4 / Math.PI) % 8) + 8) % 8];
@@ -72,7 +73,7 @@ function stillParts(rec, a, b, off) {
 // Where a stick was left alone: 2 s or more near centre, outside this stick's own steps, without the first second.
 // home: the rest spot of a stick that sits too far off centre to be near it; quiet there counts too.
 export function quietWindows(rec, [from, to], side, off, home = [0, 0]) {
-  const own = new Set(STEPS.filter(s => s.side === side).map(s => s.code)), out = [];
+  const own = new Set(STEPS.filter(s => s.side === side || s.rest === false).map(s => s.code)), out = [];
   const quiet = j => { const x = nv(rec.v[j * 4 + off]), y = nv(rec.v[j * 4 + off + 1]); return !own.has(rec.step[j] & 0xff) && (Math.hypot(x, y) < QUIET.radius || Math.hypot(x - home[0], y - home[1]) < QUIET.radius); };
   for (let k = from; k < to;) {
     while (k < to && !quiet(k)) k++;
@@ -316,6 +317,57 @@ export function touchCheck(rec, [from, to]) {
     touches, two, x: touches ? [xmin, xmax] : null, y: touches ? [ymin, ymax] : null, size: [E.w, E.h] };
 }
 
+// Motion sensors. The scales are nominal, as in dualshock-tools, which also set perSecond and swing.
+export const MOTION = {
+  dps: 14.31, g: 8192,           // raw counts per degree/s and per g
+  perSecond: 120, swing: 0.5,    // an axis works when it turns this fast, or gravity moves this much through it
+  gravity: [0.8, 1.2],           // total at rest, in g
+  drift: 20, noise: 2,           // degrees/s at rest that are worth a look. First guesses, no real recordings yet
+  deadTurn: 10, deadSwing: 0.05, // an axis that moves less than this while the others work is dead
+};
+const AXES = ['X', 'Y', 'Z'];
+// still: step A, moved: step H.
+export function motionCheck(rec, still, moved) {
+  if (!rec.motion) return { v: 'NOT RECORDED' };
+  const M = MOTION, column = ([from, to], c) => { const a = new Float64Array(to - from); for (let k = 0; k < a.length; k++) a[k] = rec.m[(from + k) * 6 + c] / (c < 3 ? M.dps : M.g); return a; };
+  const span = a => { let lo = Infinity, hi = -Infinity; for (const x of a) { if (x < lo) lo = x; if (x > hi) hi = x; } return [lo, hi]; };
+  const r = { v: 'INSUFFICIENT', faults: [], notes: [], missing: [] }; let bias = [0, 0, 0];
+  if (still && still[1] - still[0] >= 2 * HZ) {
+    const cols = [0, 1, 2, 3, 4, 5].map(c => column(still, c)), mid = cols.map(med);
+    bias = mid.slice(0, 3); r.drift = Math.max(...bias.map(Math.abs)); r.gravity = Math.hypot(...mid.slice(3));
+    r.noise = Math.max(...cols.slice(0, 3).map((a, i) => { const d = a.map(x => Math.abs(x - bias[i])).sort(); return d[Math.floor(d.length * 0.95)]; }));
+    // A working sensor is never perfectly still: not one count of noise in 2 s or more means that it is not measuring.
+    for (const [name, at] of [['gyroscope', 0], ['accelerometer', 3]]) if (cols.slice(at, at + 3).every(a => { const [lo, hi] = span(a); return lo === hi; })) r.faults.push(`${name} frozen`);
+    if (!r.faults.length && (r.gravity < M.gravity[0] || r.gravity > M.gravity[1])) r.faults.push(`gravity reads ${r.gravity.toFixed(2)} g`);
+    if (r.drift > M.drift) r.notes.push('high gyro drift');
+    if (r.noise > M.noise) r.notes.push('restless at rest');
+  }
+  if (moved) {
+    const turn = [0, 1, 2].map(c => { const [lo, hi] = span(column(moved, c)); return Math.max(hi - bias[c], bias[c] - lo); }), swing = [3, 4, 5].map(c => { const [lo, hi] = span(column(moved, c)); return hi - lo; });
+    Object.assign(r, { turn, swing });
+    const works = [...turn.map(x => x >= M.perSecond), ...swing.map(x => x >= M.swing)], names = [...AXES.map(a => `gyro ${a}`), ...AXES.map(a => `accel ${a}`)];
+    // The other axes of both sensors moved, so the controller really was turned about.
+    const moving = works.filter(Boolean).length >= 4;
+    works.forEach((ok, i) => { if (ok) return; if (moving && (i < 3 ? turn[i] < M.deadTurn : swing[i - 3] < M.deadSwing)) r.faults.push(`${names[i]} dead`); else r.missing.push(names[i]); });
+  }
+  r.v = r.faults.length ? 'FAIL' : r.drift === undefined || !moved || r.missing.length ? 'INSUFFICIENT' : r.notes.length ? 'CHECK' : 'OK';
+  return r;
+}
+
+// What the person answered in steps I, J and K. A headphone jack that plays but was not seen as plugged in is a DS5 fault;
+// for the DS4 that signal is not confirmed, so it only gets a remark.
+export const PARTS = {
+  vibration: { step: 'I', parts: { ds4: ['vibrationLeft', 'vibrationRight'], ds5: ['vibrationLeft', 'vibrationRight'] } },
+  lights: { step: 'J', parts: { ds4: ['lightBar'], ds5: ['lightBar', 'playerLights', 'muteLight'] } },
+  headphones: { step: 'K', parts: { ds4: ['sound'], ds5: ['jackDetected', 'sound'] } },
+};
+export const PART_NAME = { vibrationLeft: 'left motor', vibrationRight: 'right motor', lightBar: 'light bar', playerLights: 'player lights', muteLight: 'mute light', jackDetected: 'jack not detected', sound: 'no sound' };
+export function answerCheck(rec, name) {
+  const parts = PARTS[name].parts[rec.family] ?? PARTS[name].parts.ds4, got = rec.answers ?? {};
+  const bad = parts.filter(p => got[p] === false), open = parts.filter(p => got[p] === undefined);
+  return { v: bad.length ? 'FAIL' : open.length ? 'NOT TESTED' : 'OK', bad, open, undetected: name === 'headphones' && got.sound === true && got.jackDetected === false };
+}
+
 const RANK = { FAIL: 4, CALIBRATE: 3, BORDERLINE: 2, INSUFFICIENT: 1, OK: 0 };
 const VERDICT = { FAIL: 'REPLACE', CALIBRATE: 'CALIBRATE THEN RETEST', BORDERLINE: 'BORDERLINE', INSUFFICIENT: 'INCOMPLETE', OK: 'PASS' };
 
@@ -362,6 +414,11 @@ export function analyze(rec) {
   if (buttons.missing.length) redo.add('F-buttons');
   for (const t of [l2, r2]) { if (t.v === 'INSUFFICIENT') redo.add('F-triggers'); if (t.v === 'CHECK') redo.add('F-release'); }
   if (touch.v !== 'OK') redo.add('G');
-  return { family: rec.family ?? 'ds4', samples: n, sec, hz: n / sec, markers: steps.size, left, right, buttons, l2, r2, touch,
+  const motion = motionCheck(rec, steps.get(code('A')), steps.get(code('H')));
+  if (motion.v === 'INSUFFICIENT') { if (motion.drift === undefined) redo.add('A'); if (!motion.turn || motion.missing.length) redo.add('H'); }
+  const [vibration, lights, headphones] = ['vibration', 'lights', 'headphones'].map(n => answerCheck(rec, n));
+  // The headphone step is left out here, because not everyone has headphones at hand.
+  if (rec.motion) for (const [n, c] of [['vibration', vibration], ['lights', lights]]) if (c.v === 'NOT TESTED') redo.add(PARTS[n].step);
+  return { family: rec.family ?? 'ds4', samples: n, sec, hz: n / sec, markers: steps.size, of: rec.motion ? STEPS.length : OLD_STEPS, left, right, buttons, l2, r2, touch, motion, vibration, lights, headphones,
     redo: STEPS.filter(s => redo.has(s.id)).map(s => s.id) };
 }

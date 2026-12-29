@@ -2,7 +2,7 @@
 
 A bench tester for PlayStation DualShock 4 and DualSense (DS5) controllers, in the browser: https://vdnguyen58.github.io/ds4-lab/
 
-It records every input report (about 250 per second over USB), walks you through a test, and gives each stick a verdict. It never changes anything on the controller, and it has no calibration (use [dualshock-tools](https://dualshock-tools.github.io) for that). It makes no network calls; recordings stay in your browser.
+It records every input report (about 250 per second over USB), walks you through a test, and gives each stick a verdict. It also checks the motion sensors, vibration, lights and headphone jack. It never stores anything in the controller, and it has no calibration (use [dualshock-tools](https://dualshock-tools.github.io) for that). It makes no network calls; recordings stay in your browser.
 
 Needs Chrome on a computer and a USB cable.
 
@@ -26,9 +26,15 @@ The page recognises the controller and uses the same steps and checks. Differenc
 - **Possible clone**: the firmware date is in the future, or the controller does not answer the stick calibration question. It then gets no more questions.
 - **DualSense Edge** (the pro version) is recognised, but not supported yet: the page shows a warning and does not open it.
 
-A DS5 only tells these things when asked, so the page sends it four questions (`QUERIES` in `js/ds5.js`), all of which only read. `test/safety.test.js` fails if anything else is ever sent. Over Bluetooth nothing is sent.
+A DS5 only tells these things when asked, so the page sends it four questions (`QUERIES` in `js/ds5.js`), all of which only read. Over Bluetooth nothing is sent.
 
-Backlog: trigger resistance, rumble, speaker, microphone, lights, headphone jack, motion sensors; calibration; the DualSense Edge.
+## Vibration, lights and sound
+
+Steps I to K make the controller do something and ask what you saw, felt or heard. `js/outputs.js` is the complete list of what may be sent, and `test/safety.test.js` checks every byte of it. Nothing is stored in the controller, each step switches everything off again, and vibration and sound stop by themselves after 4 s. The adaptive triggers are never used. This needs USB, and a possible clone gets no tone.
+
+A DS5 makes the headphone tone itself. A DS4 is a USB sound card, so the page plays the tone; Chrome only shows it that sound output after you allow the microphone. The microphone is closed at once and nothing is recorded.
+
+Backlog: trigger resistance, speaker, microphone; calibration; the DualSense Edge.
 
 ## Protocol
 
@@ -41,6 +47,12 @@ Backlog: trigger resistance, rumble, speaker, microphone, lights, headphone jack
 | E | L3 and R3: 10 slow clicks each | L3, R3 |
 | F | Other buttons 3 times, L2 and R2 full presses, then fingers off for 3 s | buttons, triggers |
 | G | Touchpad: drag to all 4 edges, one 2-finger touch | touchpad |
+| H | Turn the controller every way, as the prompts say. Ends by itself after 45 s | motion sensors, with the gyro drift from step A |
+| I | Feel the left motor, then the right one | vibration |
+| J | Watch the light bar; on a DS5 also the player lights and the mute light | lights |
+| K | Plug headphones in and listen for a tone. Skip it without headphones | headphone jack |
+
+Steps I to K ask a question. Answer with Cross (yes), Circle (no) or Triangle (again), or with the buttons on the page. Steps H to K are left out of the rest checks.
 
 Every sample carries a marker with its step. A check uses its own step when that was recorded, and the whole session otherwise. Three checks look wider:
 
@@ -64,6 +76,8 @@ Calibrated on real controllers; the tests compare the numbers with the original 
 | L3, R3: chatter edges | 0 | 1 | 2 or more |
 | L2, R2 | a press reaches 250, and it returns to exactly 0 | | no press reaches 250, or it stays above 5 |
 
+- **Motion:** FAIL when a sensor is frozen (not one count of noise in step A), gravity does not read 0.8 to 1.2 g, or one axis stays dead while the others move. An axis works from 120 degrees per s or 0.5 g, as in dualshock-tools. Drift above 20 or noise above 2 degrees per s is only CHECK: those two are first guesses.
+- **Vibration, lights, headphone jack:** FAIL when you answered no. The DS5 must also notice the plug; on a DS4 that signal is not confirmed, so it is only a remark. None of these, nor motion, changes a stick verdict. Recordings from before these steps have no such lines.
 - **CALIBRATE:** the stick lands off centre, but in the same spot from every direction (mean more than 0.04 away, spread 0.03 or less). For the rest position: more than 0.05 and up to 0.30 from centre, spread 0.03 or less; beyond 0.30 it fails, check that the module is seated. Landings are timed from the stick's own rest spot, but reported from absolute centre. That is centre calibration, not wear.
 - **Worn centring:** the stick comes to rest in a different place after each use. Calibration cannot fix that.
 - **Press force varies:** some trigger presses reached 250 and some did not. Not a fail.
@@ -90,8 +104,9 @@ Rates assume 250 reports per second. Bluetooth reports are decoded if they arriv
 |---|---|
 | `status()` | connection, type (`DS4 V2`, `DS5`), board model, rate, collecting, session, samples, current step, message |
 | `runProtocol(label)` | starts the guided test and returns at once; the label is optional |
-| `currentStep()` | `running`, `id`, `prompt`, `detail`, `percent`, `countdown` |
-| `skipStep()`, `redoStep(id)` | the step that is now current. Ids: `A`, `B-left`, `B-right`, ... `F-buttons`, `F-triggers`, `F-release`, `G` |
+| `currentStep()` | `running`, `id`, `prompt`, `detail`, `percent`, `countdown`, `ask` |
+| `answer(yes)` | answers the open question of steps I to K (`ask` in `currentStep()`): `true`, `false` or `"again"` |
+| `skipStep()`, `redoStep(id)` | the step that is now current. Ids: `A`, `B-left`, `B-right`, ... `F-buttons`, `F-triggers`, `F-release`, `G`, `H` to `K` |
 | `start(label)`, `stop()` | status; recording without the guide |
 | `clear()` | status. Never deletes: it closes the current session and starts an empty one, or empties the report |
 | `info()` | the connected controller; for a DS5 `details` has everything it told about itself. `null` when none is connected |
@@ -112,7 +127,7 @@ await ds4lab.report(3, "details")  // landings, hold times, wanted values
 
 The Claude in Chrome JavaScript tool shows only the first 1000 characters or so of a result, and forgets variables between calls. The default report fits. For the others, read slices (`(await ds4lab.report(3, "details")).slice(1000, 2000)`), or press `details` and read the page text.
 
-`<pre id="report">` holds the same text. Reports never contain the equals sign, ampersand or question mark, because the Claude in Chrome tool blocks output that looks like a URL query. Every control has a stable `id` and `data-testid`: `connect`, `label`, `run-test`, `toggle`, `report`, `copy-report`, `details`, `skip-step`, `redo-step`, `end-test`, `step-A` and so on, `show-3`, `csv-3`, `json-3`, `delete-3`.
+`<pre id="report">` holds the same text. Reports never contain the equals sign, ampersand or question mark, because the Claude in Chrome tool blocks output that looks like a URL query. Every control has a stable `id` and `data-testid`: `connect`, `label`, `run-test`, `toggle`, `report`, `copy-report`, `details`, `answer-yes`, `answer-no`, `answer-again`, `skip-step`, `redo-step`, `end-test`, `step-A` and so on, `show-3`, `csv-3`, `json-3`, `delete-3`.
 
 ## Development
 

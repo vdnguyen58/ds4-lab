@@ -22,8 +22,10 @@ let sameController = false; // the last session's controller is still connected,
 const protocol = new Protocol((type, id, marker) => {
   if (type === 'skipped') recorder.rec?.skipped.push(marker);
   if (type === 'finished') finished = true;
-});
+  if (type === 'answer' && recorder.rec) recorder.rec.answers = { ...recorder.rec.answers, [id]: marker };
+}, name => controller.output(name).catch(e => message(e.message)));
 const controller = new Controller({
+  onProblem: text => message(text),
   onChange: () => {
     if (!controller.device) unplugged(); else { ui.setFamily(controller.family); live = null; }
     if (controller.edge) message(EDGE_MESSAGE); else if ($('message').textContent === EDGE_MESSAGE) message();
@@ -77,6 +79,8 @@ async function redoStep(id) {
   protocol.redo(id); refresh(); await listSessions();
   return protocol.current();
 }
+
+function answer(yes) { protocol.answer(yes); return protocol.current(); }
 
 function skipStep() { protocol.skip(); if (finished) { finished = false; if (autoStop) stop(); } refresh(); return protocol.current(); }
 
@@ -175,6 +179,7 @@ $('connect').onclick = guarded(() => controller.request());
 $('toggle').onclick = guarded(() => recorder.active ? stop() : start());
 $('run-test').onclick = guarded(() => runProtocol());
 $('skip-step').onclick = guarded(skipStep);
+for (const [id, yes] of [['yes', true], ['no', false], ['again', 'again']]) $(`answer-${id}`).onclick = guarded(() => answer(yes));
 $('redo-step').onclick = guarded(() => redoStep());
 $('end-test').onclick = guarded(async () => { if (autoStop) await stop(); else protocol.cancel(); refresh(); });
 $('copy-controller').onclick = guarded(async () => { await navigator.clipboard.writeText($('controller-info').textContent); $('copy-controller').textContent = 'Copied'; setTimeout(() => { $('copy-controller').textContent = 'Copy info'; }, 1500); });
@@ -183,7 +188,7 @@ $('details').onclick = () => { detail = press('details', !detail); render(); };
 $('copy-report').onclick = guarded(async () => { await navigator.clipboard.writeText($('report').textContent); $('copy-report').textContent = 'Copied'; setTimeout(() => { $('copy-report').textContent = 'Copy report'; }, 1500); });
 $('label').onchange = () => { if (recorder.active) { recorder.meta.label = $('label').value.trim(); recorder.flush().then(listSessions); } };
 matchMedia('(prefers-color-scheme: dark)').onchange = ui.readColors;
-addEventListener('pagehide', () => { if (recorder.active) recorder.flush(); });
+addEventListener('pagehide', () => { controller.output('off').catch(() => {}); if (recorder.active) recorder.flush(); });
 
 ui.buildStatic(guarded(redoStep));
 ui.readColors();
@@ -196,7 +201,7 @@ const usage = () => controller.details && controller.device ? controller.details
 
 window.ds4lab = window.padlab = {
   info, usage,
-  status, start, stop, clear, sessions, report, exportSession, runProtocol, skipStep, redoStep,
+  status, start, stop, clear, sessions, report, exportSession, runProtocol, skipStep, redoStep, answer,
   currentStep: () => protocol.current(),
   ready: (async () => {
     await store.open();

@@ -2,6 +2,7 @@
 // The agent's browser tool blocks output that looks like a URL query string, so no report contains "=", "&" or "?".
 
 import { stepById } from './steps.js';
+import { PART_NAME } from './analysis.js';
 
 const f2 = x => (x >= 0 ? '+' : '') + x.toFixed(2);
 const clean = s => s.replace(/[=&?]/g, ' ');
@@ -18,14 +19,14 @@ const remarks = a => a.family !== 'ds5' ? '' : ` | limits provisional${Math.abs(
 // off. true adds the individual numbers, the wanted values and what to do in each step to redo.
 export function reportText(a, meta = {}, detail = false) {
   if (detail) return build(a, meta, true, 99);
-  let text; for (const positions of [6, 3, 0]) { text = build(a, meta, false, positions); if (text.length < 1000) break; }
-  return text;
+  let text; for (const positions of [6, 3, 0]) { text = build(a, meta, false, positions); if (text.length < 1000) return text; }
+  return text.replace(/^(  [^|\n]+: OK) \|.*$/gm, '$1'); // still too long: a passing stick check needs no number
 }
 
 // positions: how many rest positions to list per stick; 0 also gives failing checks only their main number.
 function build(a, meta, detail, positions) {
   if (a.error) return clean(`${header(meta)}\n${a.error}`);
-  const L = [`${header(meta)} | ${a.sec.toFixed(0)} s at ${a.hz.toFixed(0)} Hz | ${a.markers ? `${a.markers} of 13 steps` : 'no steps'}${remarks(a)}`];
+  const L = [`${header(meta)} | ${a.sec.toFixed(0)} s at ${a.hz.toFixed(0)} Hz | ${a.markers ? `${a.markers} of ${a.of} steps` : 'no steps'}${remarks(a)}`];
   const full = c => detail || (positions > 0 && c.v !== 'OK');
   const want = s => detail ? ` (want ${s})` : '';
   for (const [name, s, btn] of [['LEFT', a.left, 'L3'], ['RIGHT', a.right, 'R3']]) {
@@ -51,6 +52,19 @@ function build(a, meta, detail, positions) {
   for (const [name, t] of [['L2', a.l2], ['R2', a.r2]]) L.push(`${name}: ${t.v} | ${t.presses ? `presses ${t.peaks.slice(0, detail ? 99 : 8).join(' ')}${!detail && t.presses > 8 ? ` ... max ${t.max}` : ''}${t.varies ? ' (press force varies)' : ''}` : `no full press, max ${t.max}`} | back to 0 for ${t.backSec.toFixed(1)} s${t.stuck ? ', STAYS ABOVE 5 (finger on it, redo F-release)' : ''}${want('one press of 250 or more and a clean 0')}`);
   const tp = a.touch;
   L.push(`TOUCHPAD: ${tp.v} | ${full(tp) ? `${tp.touches} touches, ` : ''}2-finger ${tp.two ? 'seen' : 'not seen'}${tp.x && (detail || tp.v !== 'OK') ? `, x ${tp.x.join('-')} of 0-${tp.size[0]}, y ${tp.y.join('-')} of 0-${tp.size[1]}` : ''}`);
+  const m = a.motion, n1 = x => x.toFixed(1), xyz = (v, f) => v.map((x, i) => `${'XYZ'[i]} ${f(x)}`).join(' ');
+  if (m.v !== 'NOT RECORDED') {
+    const what = [...m.faults, ...m.notes, m.missing.length === 6 ? 'not moved' : m.missing.length && `not moved enough: ${m.missing.join(', ')}`].filter(Boolean);
+    L.push(`MOTION: ${m.v}${m.gravity === undefined ? '' : ` | gravity ${m.gravity.toFixed(2)} g, gyro drift ${n1(m.drift)}${detail ? `, noise ${n1(m.noise)}` : ''}`}${what.length ? ` | ${what.join(', ')}` : ''}${want('gravity 0.8 to 1.2 g, every axis turned at 120 degrees per s and tilted through 0.5 g')}`);
+    if (detail && m.turn) L.push(`    turned ${xyz(m.turn, x => x.toFixed(0))} degrees per s, tilted ${xyz(m.swing, n1)} g`);
+    // Those with the same result and nothing to add share a line.
+    const lines = new Map();
+    for (const [name, c] of [['VIBRATION', a.vibration], ['LIGHTS', a.lights], ['HEADPHONE JACK', a.headphones]]) {
+      const end = `: ${c.v}${c.bad.length ? ` | ${c.bad.map(p => PART_NAME[p]).join(', ')}` : c.undetected ? ' | plays, but plugging in was not detected' : ''}`;
+      lines.set(end, [...(lines.get(end) ?? []), name]);
+    }
+    for (const [end, names] of lines) L.push(names.join(', ') + end);
+  } else if (detail) L.push('MOTION, VIBRATION, LIGHTS, HEADPHONE JACK: not in this recording');
   if (a.redo.length) L.push('TO REDO: ' + (detail ? a.redo.map(id => `${id} (${stepById(id).todo})`).join('; ') : a.redo.join(' ')));
   return clean(L.join('\n'));
 }

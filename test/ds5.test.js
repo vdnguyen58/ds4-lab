@@ -17,7 +17,7 @@ const asDs5 = rec => {
 };
 
 test('USB and Bluetooth input reports', () => {
-  const want = { v: [1, 2, 3, 4], b: [0x28, 0x51, 0x06, 200, 9], tp: [1, 0x234, 0x3aa] }, usb = ds5Report(want);
+  const want = { v: [1, 2, 3, 4], b: [0x28, 0x51, 0x06, 200, 9], tp: [1, 0x234, 0x3aa], m: [-2, 300, 5, -8192, 8192, 1], jack: true }, usb = ds5Report(want);
   assert.deepEqual(parseReport(0x01, usb, 'ds5'), want);
   const bt = new Uint8Array(77); bt.set(new Uint8Array(usb.buffer), 1);
   assert.deepEqual(parseReport(0x31, new DataView(bt.buffer), 'ds5'), want);
@@ -52,11 +52,11 @@ test('the sticks get the same verdicts as on a DS4, and the report still fits', 
   }
 });
 test('guided test on a DS5 asks for Create and Mute and uses the taller touchpad', () => {
-  const rec = Object.assign(new Recording(), { family: 'ds5' }), p = new Protocol(); p.family = 'ds5'; let asked = '';
+  const rec = Object.assign(new Recording(), { family: 'ds5' }), p = new Protocol((type, id, x) => { if (type === 'answer') rec.answers[id] = x; }); p.family = 'ds5'; let asked = '';
   const sample = robot(() => p.current(), {}, rng(7), 'ds5'); p.start();
   for (let k = 0; k < 100000 && p.running; k++) { const s = parseReport(1, ds5Report(sample()), 'ds5'), m = p.feed(k * 4, s); rec.push(k * 4, s, m); if (p.current().id === 'F-buttons') asked += p.current().detail; }
   assert.equal(p.running, false); assert.match(asked, /Create/); assert.match(asked, /Mute/); assert.doesNotMatch(asked, /Share/);
-  const a = analyze(rec); assert.deepEqual([a.left.verdict, a.right.verdict, a.buttons.v, a.buttons.total, a.l2.v, a.r2.v, a.touch.v], ['PASS', 'PASS', 'OK', 19, 'OK', 'OK', 'OK']); assert.deepEqual(a.redo, []);
+  const a = analyze(rec); assert.deepEqual([a.left.verdict, a.right.verdict, a.buttons.v, a.buttons.total, a.l2.v, a.r2.v, a.touch.v], ['PASS', 'PASS', 'OK', 19, 'OK', 'OK', 'OK']); assert.deepEqual(a.redo, []); assert.deepEqual([a.motion.v, a.vibration.v, a.lights.v, a.headphones.v], ['OK', 'OK', 'OK', 'OK']); assert.equal(rec.answers.muteLight, true);
   assert.match(reportText(a, {}, true), /of 0-1079/);
 });
 test('a rate other than 250 is reported', () => {
@@ -71,4 +71,28 @@ test('a DualSense Edge gives a warning, is not opened and gets nothing sent', as
   hooks.disconnect({ device: edge }); assert.equal(c.edge, null);
   await c.open(pad); assert.equal(c.info().details.board, 'BDM-030'); assert.equal(c.info().family, 'ds5');
   await c.request(); assert.equal(c.device, pad, 'picking an Edge keeps the connected controller'); assert.equal(c.edge, edge);
+});
+
+test('outputs go out in order, end with off, and the tone is stopped', async () => {
+  const { Controller } = await import('../js/hid.js'), pad = fakeDs5(), c = new Controller({ onSample() {}, onChange() {} });
+  await c.open(pad); pad.sent.length = 0;
+  c.output('heavy'); c.output('tone'); await c.output('off');
+  assert.deepEqual(pad.reports.map(r => [r[0], r[1], r[4]]), [[2, 0x03, 255], [2, 0xb3, 0], [2, 0x03, 0]]);
+  assert.deepEqual(pad.sent.map(s => s.slice(1).join()), ['6,4', '6,2', '6,2']);
+  c.output('light'); await c.close(); assert.equal(pad.reports.at(-1)[3], 0); assert.equal(pad.opened, false);
+});
+test('a possible clone gets no tone, and Bluetooth gets nothing', async () => {
+  const { Controller } = await import('../js/hid.js'), clone = fakeDs5({ date: 'Jan 29 2099' }), bt = fakeDs5({ bluetooth: true });
+  for (const [pad, name, why] of [[clone, 'tone', /clone/], [bt, 'heavy', /USB cable/]]) { const c = new Controller({ onSample() {}, onChange() {} }); await c.open(pad); await assert.rejects(c.output(name), why); assert.equal(pad.sent.length, 0); }
+  assert.equal(bt.reports.length, 0);
+});
+
+test('DS4 tone: waiting for Chrome never blocks off, and a tone that starts too late is stopped', async () => {
+  const { Controller } = await import('../js/hid.js'), pad = fakeDs5({ pid: 0x09cc }), problems = []; let started, stopped = 0;
+  const c = new Controller({ onSample() {}, onChange() {}, onProblem: p => problems.push(p), tone: () => new Promise((ok, no) => { started = { ok: () => ok(() => stopped++), no }; }) });
+  await c.open(pad);
+  await c.output('tone'); await c.output('off'); assert.deepEqual([...pad.reports.at(-1)].slice(0, 9), [5, 3, 0, 0, 0, 0, 0, 0, 64]);
+  started.ok(); await new Promise(r => setTimeout(r)); assert.equal(stopped, 1);
+  await c.output('tone'); started.ok(); await new Promise(r => setTimeout(r)); assert.equal(stopped, 1); await c.output('off'); assert.equal(stopped, 2);
+  await c.output('tone'); started.no(new Error('no sound output')); await new Promise(r => setTimeout(r)); assert.deepEqual(problems, ['no sound output']); await c.close();
 });

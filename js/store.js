@@ -36,6 +36,7 @@ export class Store {
     // A chunk saved again after a failed write covers the ones after it.
     for (const c of chunks) if (c.from === rec.n) rec.append(c);
     rec.skipped = meta.skipped || [];
+    rec.answers = meta.answers ?? {};
     rec.family = meta.device?.family ?? 'ds4';
     return { meta, rec };
   }

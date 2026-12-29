@@ -1,7 +1,8 @@
-// WebHID connection. It listens to input reports and reads the board model (DS4) or the controller info (DS5, see
-// ds5.js). It never changes anything on the controller.
+// WebHID connection. It listens to input reports, reads the board model (DS4) or the controller info (DS5, see ds5.js),
+// and plays the outputs of outputs.js during the test. It never stores anything in the controller.
 import { SONY, MODELS, EDGE, BOARD_REPORT, boardModel, familyOf, parseReport } from './parser.js';
-import { readDs5, isBluetooth } from './ds5.js';
+import { readDs5, isBluetooth, ASK } from './ds5.js';
+import { OUTPUT_REPORT, outputBytes, TONE, ds4Tone } from './outputs.js';
 
 export const EDGE_MESSAGE = 'This is a DualSense Edge, the pro version of the DS5 with back buttons and swappable stick modules. It is not supported yet, so it cannot be tested here. Nothing was sent to it.';
 
@@ -14,9 +15,10 @@ async function readBoard(d) {
 }
 
 export class Controller {
-  constructor({ onSample, onChange }) {
-    Object.assign(this, { onSample, onChange, device: null, opening: null, edge: null, family: 'ds4', details: null, board: '', bus: 'USB', error: '', supported: 'hid' in navigator });
+  constructor({ onSample, onChange, onProblem = () => {}, tone = ds4Tone }) {
+    Object.assign(this, { onSample, onChange, onProblem, tone, device: null, opening: null, edge: null, family: 'ds4', details: null, board: '', bus: 'USB', error: '', supported: 'hid' in navigator });
     this.count = 0; this.windowStart = 0; this.rate = 0; this.lastReport = -1e9;
+    this.playing = 'off'; this.stopTone = null; this.tones = 0; this.outputs = Promise.resolve();
     this.listener = e => this.report(e);
   }
 
@@ -53,11 +55,42 @@ export class Controller {
 
   async close() {
     const d = this.device; if (!d) return;
+    try { await this.output('off'); } catch { /* it is being closed anyway */ }
+    if (this.device !== d) return;
     this.lost();
     await d.close();
   }
 
+  // Plays one output of outputs.js until the next one. One at a time and in order, so 'off' is always the last word.
+  output(name) {
+    const run = this.outputs.then(() => this.play(name));
+    this.outputs = run.catch(() => {});
+    return run;
+  }
+
+  async play(name) {
+    const d = this.device; if (!d || name === this.playing) return;
+    if (this.bus !== 'USB') throw new Error('Vibration, lights and sound need a USB cable.');
+    clearTimeout(this.quiet);
+    this.tones++;
+    if (this.playing === 'tone') { this.stopTone?.(); this.stopTone = null; if (this.family === 'ds5') await this.audio('stop'); }
+    if (name === 'tone' && this.details?.clone) { await this.play('off'); throw new Error('No tone: this may be a clone, and those can block when asked.'); }
+    this.playing = name;
+    await d.sendReport(OUTPUT_REPORT[this.family], outputBytes(this.family, name));
+    if (name === 'tone') { if (this.family === 'ds5') { await this.audio('route'); await this.audio('start'); } else this.startTone(); }
+    if (['heavy', 'light', 'tone'].includes(name)) this.quiet = setTimeout(() => { if (this.playing === name) this.output('off').catch(() => {}); }, 4000); // whatever happens to the page
+  }
+
+  // Not waited for: Chrome may be asking for permission, and 'off' must never wait behind that.
+  startTone() {
+    const mine = this.tones;
+    this.tone().then(stop => { if (mine === this.tones) this.stopTone = stop; else stop(); }, e => { if (this.device) this.onProblem(e.message); });
+  }
+
+  audio(what) { const command = new Uint8Array(63); command.set(TONE[what]); return this.device.sendFeatureReport(ASK, command); }
+
   lost() {
+    this.tones++; clearTimeout(this.quiet); this.stopTone?.(); this.stopTone = null; this.playing = 'off';
     this.device.removeEventListener('inputreport', this.listener);
     this.device = null; this.rate = 0; this.onChange();
   }

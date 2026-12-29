@@ -2,6 +2,9 @@
 // DS4 USB 0x01: data bytes 0-3 sticks, 4-6 buttons, 7-8 triggers, 34+ touch. Bluetooth 0x11: the same, 2 bytes later.
 // DS5 USB 0x01: data bytes 0-3 sticks, 4-5 triggers, 7-9 buttons, 32+ touch. Bluetooth 0x31: the same, 1 byte later.
 
+// Motion: DS4 data bytes 12-23, DS5 15-26: gyro x y z, then accelerometer x y z, 16 bits each, not calibrated.
+// jack: something is in the headphone jack. The DS5 bit is the one the Linux driver uses; the DS4 bit is not confirmed.
+
 export const SONY = 0x054c;
 export const MODELS = { 0x05c4: 'V1', 0x09cc: 'V2', 0x0ce6: 'DS5', 0x0df2: 'DualSense Edge' };
 export const EDGE = 0x0df2; // recognised, but not supported yet
@@ -40,8 +43,12 @@ export function parseReport(reportId, d, family = 'ds4') {
       u(35) | ((u(36) & 0x0f) << 8),
       (u(36) >> 4) | (u(37) << 4),
     ],
+    m: motion(d, off + 12),
+    jack: !!(u(29) & 0x20),
   };
 }
+
+const motion = (d, at) => [0, 2, 4, 6, 8, 10].map(i => d.getInt16(at + i, true));
 
 function parseDs5(reportId, d) {
   const off = reportId === 0x31 ? 1 : reportId === 0x01 ? 0 : -1;
@@ -51,5 +58,7 @@ function parseDs5(reportId, d) {
     v: [u(0), u(1), u(2), u(3)],
     b: [u(7), u(8), u(9), u(4), u(5)], // as above; Create is in the place of Share, and byte 2 also has Mute (4)
     tp: [(u(32) & 0x80 ? 0 : 1) | (u(36) & 0x80 ? 0 : 2), u(33) | ((u(34) & 0x0f) << 8), (u(34) >> 4) | (u(35) << 4)],
+    m: motion(d, off + 15),
+    jack: d.byteLength > off + 53 && !!(u(53) & 0x01),
   };
 }

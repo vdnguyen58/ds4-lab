@@ -72,3 +72,10 @@ test('DS5 session 3: a stick that creeps back to centre is named and does not bl
   }
   assert.ok(named); assert.equal(p.running, false);
 });
+
+test('motion data survives the export, and the columns come last', () => {
+  const rec = new Recording(); rec.push(0, { v: [1, 2, 3, 4], b: [8, 0, 0, 0, 0], tp: [0, 0, 0], m: [-1, 2, -3, 4, 8192, 6] });
+  const copy = new Recording(); copy.append(rec.slice(0, 1)); assert.ok(copy.motion);
+  assert.equal(exportText({ label: '' }, copy, 'csv'), 't_ms,lx,ly,rx,ry,b4,b5,b6,l2,r2,touch,x1,y1,step,gx,gy,gz,ax,ay,az\n0,1,2,3,4,8,0,0,0,0,0,0,0,,-1,2,-3,4,8192,6');
+  const old = rec.slice(0, 1); delete old.m; const o = new Recording(); o.append(old); assert.equal(o.motion, false);
+});

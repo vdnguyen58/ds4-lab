@@ -15,7 +15,13 @@ export const STEPS = [
   { id: 'F-triggers', code: 11, title: 'L2 and R2, full presses', todo: 'L2 and R2: 3 full presses each' },
   { id: 'F-release', code: 12, title: 'Fingers off the triggers', todo: 'fingers off the triggers for 3 s' },
   { id: 'G', code: 13, title: 'Touchpad', todo: 'touchpad: drag to all 4 edges, one 2-finger touch' },
+  // rest: false keeps these out of the rest checks: the controller is shaken, turned and handled.
+  { id: 'H', code: 14, rest: false, title: 'Motion sensors', todo: 'turn the controller every way' },
+  { id: 'I', code: 15, rest: false, title: 'Vibration', todo: 'feel both vibration motors' },
+  { id: 'J', code: 16, rest: false, title: 'Lights', todo: 'watch the lights' },
+  { id: 'K', code: 17, rest: false, title: 'Headphone jack', todo: 'headphones in, listen for the tone' },
 ];
+export const OLD_STEPS = 13; // recordings without motion data come from before H to K
 
 export const stepById = id => STEPS.find(s => s.id === id);
 export const marker = (code, attempt) => code | (Math.min(attempt, 255) << 8);

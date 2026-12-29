@@ -30,7 +30,13 @@ export function robot(step, faults = {}, rand = Math.random, family = 'ds4') {
     else if (id === 'F-buttons') { if (k % 30 >= 15) { const p = buttons[Math.floor(k / 30) % buttons.length]; b[0] = p[0]; b[1] = p[1]; b[2] = p[2]; } }
     else if (id === 'F-triggers') { const i = Math.floor(k / 100) % 2, q = k % 100; if (q > 10 && q < 60) { b[3 + i] = Math.min(255, (q - 10) * 12); b[1] = i ? 8 : 4; } else if (faults.l2Stuck && !i) b[3] = faults.l2Stuck; }
     else if (id === 'G') { const p = [[20, 20], [1900, 20], [1900, low], [20, low]][Math.floor(k / 60) % 4]; tp[0] = k % 240 < 200 ? 1 : k % 240 < 220 ? 3 : 0; tp[1] = p[0]; tp[2] = p[1]; }
+    const m = [0, 1, 2].map(i => Math.sin(k * (i + 1.3)) * 4 + 20).concat([0, 8192, 0].map((g, i) => g + Math.sin(k * (i + 2.7)) * 30));
+    if (id === 'H') { const at = ['forward', 'flat', 'wheel', 'left side', 'upside', 'front'].findIndex(w => st.prompt.includes(w)), q = Math.sin(k / 20); if (at >= 0 && at < 3) m[at] += q * 4000; if (at === 3) m[3] = q * 8192; if (at === 4) m[4] = -8192; if (at === 5) m[5] = q * 8192; }
+    if (faults.gyroDead !== undefined) m[faults.gyroDead] = 0;
+    if (faults.frozen) m.fill(faults.frozen);
+    const plug = /Plug/.test(st.prompt), jack = id === 'K' && !faults.jack;
+    if (st.ask && k % 40 > 20) { if (!plug) b[0] = (faults.no ?? []).some(w => st.prompt.includes(w)) ? 0x48 : 0x28; else if (faults.jack) b[0] = 0x28; }
     if (faults.l2Stuck && id !== 'F-triggers') b[3] = faults.l2Stuck;
-    return { v: [...pos.left, ...pos.right].map(c), b, tp };
+    return { v: [...pos.left, ...pos.right].map(c), b, tp, m: m.map(Math.round), jack };
   };
 }
