@@ -44,7 +44,7 @@ A DS4 reports its battery in steps of 10%, estimated from the voltage, so a shor
 
 **Before the first run:** pair the controller with the computer (hold Share and PS until the light bar flashes), click **Battery rundown**, then **Connect controller**, and pick it. Chrome remembers a DS4 connected by Bluetooth, so later runs start by themselves. It forgets a DS4 on USB at every unplugging, so there you have to pick it again.
 
-1. Plug the controller in, click **Battery rundown**, type the unit label and click **Charge first, then start by itself**. If the page saw this controller full within the last hour and it is already on Bluetooth, click **Start** instead. A full battery reads 11 on the cable but often only 9 (90 to 99%) without it, so the page has to see it full once.
+1. Plug the controller in, click **Battery rundown**, type the unit label and click **Charge first, then start by itself**. If the page saw this controller full within the last 15 minutes and it is already on Bluetooth, click **Start** instead. "Full" on the cable is what counts: a real V2 that was full there read only 8 or 9 of 10 as soon as it was unplugged. The report notes that.
 2. It beeps at **Full: unplug and press PS**. The clock starts when the controller connects by Bluetooth without the cable.
 3. Leave it alone until it switches off. That is the end of the run. **On a Mac, first hold L2 about half down with a rubber band** (see below).
 4. Plug it in through the FNB58 with its Ah counter reset. On a charger, press PS so that the page sees the controller; on this computer, click **Connect controller**. It beeps when the controller says it is full again: type in the Ah.

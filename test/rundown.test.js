@@ -52,7 +52,7 @@ test('the verdict against the baseline of the same model, with limits that can b
 
 test('it refuses to start by USB, with the cable in, or when not full', () => {
   assert.match(refusal({ bus: 'USB', level: 11, cable: true }), /It is full, but/); assert.match(refusal({ bus: 'USB', level: 5, cable: true }), /connected by USB/); assert.match(refusal({ bus: 'Bluetooth', level: 10, cable: true }), /cable is plugged in/);
-  assert.match(refusal({ bus: 'Bluetooth', level: 9, cable: false }), /has to see it full once/); assert.equal(refusal({ bus: 'Bluetooth', level: 9, cable: false }, false, true), ''); assert.match(refusal({ bus: 'Bluetooth', level: 8, cable: false }, false, true), /not full: about 80%/); assert.match(refusal({ bus: 'Bluetooth', level: null }), /No battery level/);
+  assert.match(refusal({ bus: 'Bluetooth', level: 9, cable: false }), /about 90%.*has to see it full first/); for (const level of [9, 8, 5]) assert.equal(refusal({ bus: 'Bluetooth', level, cable: false }, false, true), ''); assert.match(refusal({ bus: 'Bluetooth', level: null }), /No battery level/);
   assert.equal(refusal({ bus: 'Bluetooth', level: 10, cable: false }), '');
   assert.equal(refusal({ bus: 'USB', level: 3, cable: true }, true), ''); assert.match(refusal({ bus: 'Bluetooth', level: 10, cable: false }, true), /not plugged in/);
 });
@@ -127,16 +127,23 @@ test('two controllers at once, hands-off, each with its own log', async () => {
 
 test('start by hand over Bluetooth, stop switches the load off', async () => {
   const w = world(), bench = await w.bench(); const d = await w.plug(fakeDs4({ bluetooth: true })); await w.go(2);
-  d.level = 7; await w.go(1); await assert.rejects(bench.start(), /not full: about 70%/); d.level = 10; d.cable = true; await w.go(1); await assert.rejects(bench.start(), /cable is plugged in/); d.cable = false; await w.go(1); assert.equal(d.reports.length, 0);
+  d.level = 7; await w.go(1); await assert.rejects(bench.start(), /about 70%.*has to see it full first/); d.level = 10; d.cable = true; await w.go(1); await assert.rejects(bench.start(), /cable is plugged in/); d.cable = false; await w.go(1); assert.equal(d.reports.length, 0);
   await assert.rejects(bench.set({ motors: 300 }), /motor strength/); await bench.set({ motors: 200, color: 'blue' }); const rec = await bench.start(); await w.go(20); assert.equal(d.reports.at(-1)[6], 200); assert.equal(rec.phase, 'run');
   assert.throws(() => bench.leave(), /still going/); await bench.stop(); assert.deepEqual(d.reports.at(-1).slice(1, 11), [0xc4, 0, 3, 0, 0, 0, 0, 0, 0, 64]); const n = d.reports.length; await w.go(20); assert.equal(d.reports.length, n); assert.equal(rec.phase, 'stopped'); assert.match(problemsOf(rec).join(), /stopped before/); bench.leave();
 });
 
-test('a real V2: 11 on the cable, 9 without it; Start works once the page has seen it full', async () => {
+test('a real V2: 11 on the cable, 8 or 9 without it. It starts once the page has seen it full, and only once per charge', async () => {
   const w = world(); let bench = await w.bench(); const usb = await w.plug(fakeDs4({ unit: 3 })); usb.level = 11; await w.go(5); await w.pull(usb); w.reload(); bench = await w.bench();
-  const other = await w.plug(fakeDs4({ bluetooth: true, unit: 4 })); other.level = 9; await w.go(2); await assert.rejects(bench.start(), /has to see it full once/); await w.pull(other);
-  const bt = await w.plug(fakeDs4({ bluetooth: true, unit: 3 })); bt.level = 9; await w.go(2); const rec = await bench.start(); await w.go(3); assert.equal(rec.phase, 'run'); assert.ok(rec.times.full < rec.times.bluetooth); await bench.stop();
-  w.t += 2 * H; await w.go(1); await assert.rejects(bench.start(), /has to see it full once/); bench.leave();
+  const other = await w.plug(fakeDs4({ bluetooth: true, unit: 4 })); other.level = 8; await w.go(2); await assert.rejects(bench.start(), /has to see it full first/); await w.pull(other);
+  const bt = await w.plug(fakeDs4({ bluetooth: true, unit: 3 })); bt.level = 8; await w.go(2); const rec = await bench.start(); await w.go(3); assert.equal(rec.phase, 'run'); assert.ok(rec.times.full < rec.times.bluetooth);
+  await w.go(20, () => { bt.level = 7; }); assert.deepEqual(rec.steps.map(s => s.level), [7]); assert.match(rundownText(rec, {}), /NOTE: full on the cable, but about 80% as soon as it was unplugged/);
+  await bench.stop(); await assert.rejects(bench.start(), /has to see it full first/); await w.pull(bt); // it has been running since
+  // Hands-off with the same battery; but not when it was unplugged long ago.
+  for (const [wait, phase] of [[60, 'run'], [1000, 'charge']]) {
+    const c = await w.plug(fakeDs4({ unit: 3 })); c.level = 11; await w.go(2); const again = await bench.start(undefined, { charge: true }); await w.go(5); assert.equal(again.phase, 'full'); await w.pull(c); await w.go(wait);
+    const b = await w.plug(Object.assign(fakeDs4({ bluetooth: true, unit: 3 }), { level: 8 })); await w.go(3); assert.equal(again.phase, phase); await bench.stop(); await w.pull(b);
+  }
+  bench.leave();
 });
 
 test('macOS switches an idle controller off after 15 minutes: asks for a button, and does not call that empty', async () => {

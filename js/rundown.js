@@ -12,7 +12,7 @@ export const LIMITS = {
   resend: 2000,    // ms between two sends of the load
   loadGap: 10000,  // ms without a successful send: the load may have stopped
   still: 0.03,     // g. A DS4 lying still reads 0.002 to 0.008, with a motor running 0.13 or more (#17, #19 and a V2 over Bluetooth)
-  fresh: 3600000,  // ms that "full", seen with the cable in, stays good for a start
+  fresh: 900000,   // ms that "full", seen with the cable in, stays good for a start
   idle: 900000,    // ms without a button after which macOS switches a Bluetooth controller off (measured twice: 900 s)
   idleWarn: 720000, // ms without a button press from which the page asks for one
   low: 2,          // an end at a higher level than this looks more like a lost connection than an empty battery
@@ -22,21 +22,20 @@ const FULL = 11, MINUTE = 60000;
 const clean = s => String(s).replace(/[=&?]/g, ' ');
 
 export function newRun({ model, board, key, label = '', load, charge, fullAt = null }, t) {
-  return { label: clean(label).trim(), family: 'ds4', model, board, key, load: { ...load }, phase: charge ? 'charge' : 'full', createdAt: t, times: charge ? { chargeStart: t } : fullAt ? { full: fullAt } : {}, watched: !charge && !!fullAt, log: [], steps: [], gaps: [], events: [], problems: [], notes: [], ah: null, lastSeen: null, lastSent: null, level: null, hidden: 0 };
+  return { label: clean(label).trim(), family: 'ds4', model, board, key, load: { ...load }, phase: charge ? 'charge' : 'full', createdAt: t, times: charge ? { chargeStart: t } : fullAt ? { full: fullAt } : {}, fullSeen: charge ? null : fullAt, log: [], steps: [], gaps: [], events: [], problems: [], notes: [], ah: null, lastSeen: null, lastSent: null, level: null, hidden: 0 };
 }
 
 export const active = rec => ['charge', 'full', 'run', 'empty', 'recharge'].includes(rec.phase);
 
 // Why a run cannot start now, or nothing. pad: { bus, level, cable }. wasFull: it said "full" on the cable a short while ago.
-// A full V2 read 11 on the cable and 9 as soon as it ran on battery, so without the cable 9 alone does not tell.
+// "Full" on the cable is what counts. A V2 that was full there (11, and 0.04 A of charging current) read 8 or 9 without it.
 export function refusal({ bus, level, cable }, charge = false, wasFull = false) {
   if (level === null || level === undefined) return 'No battery level from the controller yet. Wait a moment and try again.';
   if (charge) return cable ? '' : 'The cable is not plugged in. Plug it in to charge first, or press Start when the battery is full.';
   if (cable && level === FULL) return 'It is full, but the cable is plugged in. Click "Charge first, then start by itself", then unplug it and press PS.';
   if (bus === 'USB') return 'The controller is connected by USB, and the test has to run on battery. Unplug it and press PS to connect by Bluetooth, or use "Charge first".';
   if (cable) return 'The cable is plugged in, and the test has to run on battery. Unplug it, or use "Charge first".';
-  if (level === 9 && !wasFull) return 'The battery reads 90 to 99%. A full one does that too without the cable, so the page has to see it full once: plug it in, click "Charge first, then start by itself", and unplug it at the beep.';
-  if (level < 9) return `The battery is not full: about ${level * 10}%. Charge it first.`;
+  if (level < 10 && !wasFull) return `The battery reads about ${level * 10}% without the cable. A full one can read that too, above all a worn one, so the page has to see it full first: plug it in, click "Charge first, then start by itself", unplug it at the beep and press PS within 15 minutes.`;
   return '';
 }
 
@@ -66,13 +65,15 @@ export class Run {
 
   charge(t, level, cable) {
     const { rec } = this; rec.chargeError = cable && level >= 14;
-    if (this.held('full', cable && level === FULL, t, LIMITS.sure)) { rec.watched = true; this.to('full', 'full', this.since.full); }
+    if (this.held('full', cable && level === FULL, t, LIMITS.sure)) { rec.fullSeen = t; this.to('full', 'full', this.since.full); }
   }
 
   full(t, level, cable, bus) {
+    if (cable && level === FULL) this.rec.fullSeen = t;
     if (bus !== 'Bluetooth' || cable) return;
-    // After a watched charge the controller said "full" itself; a worn pack may drop to 90% as soon as it is unplugged.
-    if (level < (this.rec.watched ? 9 : 10)) { this.note(`it was no longer full when it connected, only about ${level * 10}%`); this.rec.watched = false; this.to('charge', null, t); return; }
+    // The controller said "full" on the cable just before; a worn battery may read much less as soon as it is unplugged.
+    if (level < 10 && (!this.rec.fullSeen || t - this.rec.fullSeen > LIMITS.fresh)) { this.note(`it connected at about ${level * 10}%, too long after it was full, and was charged again`); this.to('charge', null, t); return; }
+    if (level < 10) this.note(`full on the cable, but about ${level * 10}% as soon as it was unplugged`);
     this.shake = null; this.rec.startLevel = level; this.to('run', 'bluetooth', t);
   }
 

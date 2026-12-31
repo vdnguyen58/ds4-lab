@@ -23,7 +23,9 @@ export class Bench {
     return this.runs.size > 0;
   }
 
-  watch(rec) { return new Run(rec, () => { this.save(rec); if (['full', 'empty'].includes(rec.phase) || (rec.phase === 'done' && rec.times.refilled && rec.ah === null)) this.startBeeps(rec); else this.beeps.delete(rec.id); this.keepAwake(); this.onChange(); }); }
+  watch(rec) { return new Run(rec, () => { this.save(rec);
+    if (rec.phase === 'run' && rec.key) { delete this.fullAt[rec.key]; this.store.putSetting('fullAt', this.fullAt).catch(() => {}); } // it is no longer full
+    if (['full', 'empty'].includes(rec.phase) || (rec.phase === 'done' && rec.times.refilled && rec.ah === null)) this.startBeeps(rec); else this.beeps.delete(rec.id); this.keepAwake(); this.onChange(); }); }
 
   // ---------- controllers ----------
   async enter() {
