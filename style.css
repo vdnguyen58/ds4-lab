@@ -11,9 +11,10 @@
 body { margin: 0; background: var(--bg); color: var(--ink); }
 header, main { max-width: 84rem; margin: 0 auto; padding: 1rem 1.25rem; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; padding-bottom: 0; }
-h1, h2, p, figure, ul { margin: 0; padding: 0; }
+h1, h2, h3, p, figure, ul { margin: 0; padding: 0; }
 h1 { font-size: 1.5rem; }
 h2 { font-size: 1.15rem; }
+h3 { font-size: 1rem; }
 small { font-size: .85rem; font-weight: 400; color: var(--dim); margin-left: .4rem; }
 main { display: grid; gap: 1.75rem; }
 
@@ -21,7 +22,7 @@ main { display: grid; gap: 1.75rem; }
 #connection.on { color: var(--good); font-weight: 600; }
 #message { max-width: 81.5rem; margin: 1rem auto 0; padding: .6rem 1rem; border: 2px solid var(--bad); border-radius: 6px; color: var(--bad); font-weight: 600; }
 
-button, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .9rem; min-height: 2.6rem; }
+button, input, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .9rem; min-height: 2.6rem; }
 button { cursor: pointer; font-weight: 600; }
 button:hover:not(:disabled) { border-color: var(--accent); }
 button:disabled { color: var(--dim); cursor: not-allowed; opacity: .6; }
@@ -50,8 +51,8 @@ progress, meter { accent-color: var(--accent); height: 1.1rem; }
 #steps .skipped { color: var(--warn); border-color: var(--warn); border-style: dashed; }
 #steps .current { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
-#report, #controller-info { margin: .6rem 0 0; padding: 1rem 1.25rem; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: 1rem/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-#report b { font-weight: 750; }
+#report, #controller-info, #rundown-report { margin: .6rem 0 0; padding: 1rem 1.25rem; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: 1rem/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#report b, #rundown-report b { font-weight: 750; }
 .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); } .cal { color: var(--cal); } .dim { color: var(--dim); }
 
 .live { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr)); gap: 1.5rem; margin-top: .6rem; }
@@ -75,3 +76,20 @@ canvas { display: block; width: 100%; background: var(--panel); border: 1px soli
 #sessions .name small { display: block; margin: 0; }
 #sessions button { font-size: .9rem; min-height: 2.2rem; padding: .25rem .7rem; }
 #sessions .confirm { color: var(--bad); border-color: var(--bad); }
+
+
+#rundown { display: grid; gap: .8rem; }
+#rundown .bar h3 { margin-right: auto; }
+#rundown input { width: 6rem; }
+#rundown summary { cursor: pointer; font-weight: 600; padding: .3rem 0; }
+#rundown details p { color: var(--dim); margin-top: .4rem; }
+#rundown-report { margin: 0; }
+#rundown-warning { color: var(--bad); font-weight: 600; }
+.list { list-style: none; display: grid; gap: .5rem; }
+.list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; border-bottom: 1px solid var(--line); padding-bottom: .5rem; }
+.list .name { flex: 1 1 18rem; font-weight: 600; }
+.list li.shown .name { color: var(--accent); }
+.list .prompt { flex: 1 1 100%; order: -1; font-size: 1.4rem; font-weight: 700; line-height: 1.25; }
+.list li.act .prompt { color: var(--warn); font-size: 2rem; }
+.list .confirm { color: var(--bad); border-color: var(--bad); }
+#rundowns button { font-size: .9rem; min-height: 2.2rem; padding: .25rem .7rem; }

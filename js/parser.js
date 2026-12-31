@@ -48,6 +48,14 @@ export function parseReport(reportId, d, family = 'ds4') {
   };
 }
 
+// Battery of a DS4, from a full report: level 0-10 in steps of 10%, estimated by the controller from the voltage. With the
+// cable in, 11 is full, and 14 and 15 are charging errors (as in the Linux driver). null for anything else.
+export function batteryOf(reportId, d) {
+  const at = reportId === 0x11 ? 31 : reportId === 0x01 ? 29 : -1;
+  if (at < 0 || d.byteLength < at + 13) return null;
+  const x = d.getUint8(at); return { level: x & 0x0f, cable: !!(x & 0x10) };
+}
+
 const motion = (d, at) => [0, 2, 4, 6, 8, 10].map(i => d.getInt16(at + i, true));
 
 function parseDs5(reportId, d) {

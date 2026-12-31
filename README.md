@@ -30,13 +30,41 @@ A DS5 only tells these things when asked, so the page sends it four questions (`
 
 ## Vibration, lights and sound
 
-Steps I to K make the controller do something and ask what you saw, felt or heard. `js/outputs.js` is the complete list of what may be sent, and `test/safety.test.js` checks every byte of it. Nothing is stored in the controller, each step switches everything off again, and vibration and sound stop by themselves after 4 s. The adaptive triggers are never used. This needs USB, and a possible clone gets no tone.
+Steps I to K make the controller do something and ask what you saw, felt or heard. `js/outputs.js` is the complete list of what may be sent, and `test/safety.test.js` checks every byte of it. Nothing is stored in the controller, each step switches everything off again, and vibration and sound stop by themselves after 4 s. The adaptive triggers are never used. A DS5 needs USB for this; a DS4 also vibrates and lights up over Bluetooth, but the tone needs USB. A possible clone gets no tone.
 
 A DS5 makes the headphone tone itself. A DS4 V2 (09cc) is a USB sound card, so the page plays the tone; Chrome only shows it that sound output after you allow the microphone. The microphone is closed at once and nothing is recorded.
 
 A DS4 V1 (05c4) is not a USB sound card: it has a single USB interface, for buttons and sticks, where a V2 has three more for audio. No setting changes that, so step K only checks that a V1 notices the plug, and the report says `HEADPHONE JACK: NOT TESTED | V1 does not play USB audio on this computer`. Test the sound on a PS4.
 
-Backlog: trigger resistance, speaker, microphone; calibration; the DualSense Edge.
+Backlog: battery rundown for the DS5; trigger resistance, speaker, microphone; calibration; the DualSense Edge.
+
+## Battery rundown (DS4)
+
+A DS4 reports its battery in steps of 10%, estimated from the voltage, so a short test cannot tell a good battery from a worn one. This test measures how long a full one lasts under a fixed load: both motors at 128 of 255 and a white light bar, sent again every 2 s. It takes hours. Lay the controller on something soft.
+
+**Before the first run:** pair the controller with the computer (hold Share and PS until the light bar flashes), click **Battery rundown**, then **Connect controller**, and pick it. Chrome remembers a DS4 connected by Bluetooth, so later runs start by themselves. It forgets a DS4 on USB at every unplugging, so there you have to pick it again.
+
+1. Plug the controller in, click **Battery rundown**, type the unit label and click **Charge first, then start by itself**. If the page saw this controller full within the last hour and it is already on Bluetooth, click **Start** instead. A full battery reads 11 on the cable but often only 9 (90 to 99%) without it, so the page has to see it full once.
+2. It beeps at **Full: unplug and press PS**. The clock starts when the controller connects by Bluetooth without the cable.
+3. Leave it alone until it switches off. That is the end of the run. **On a Mac, first hold L2 about half down with a rubber band** (see below).
+4. Plug it in through the FNB58 with its Ah counter reset. On a charger, press PS so that the page sees the controller; on this computer, click **Connect controller**. It beeps when the controller says it is full again: type in the Ah.
+5. **Save as baseline** on a run with a new battery, once for V1 and once for V2. Later runs of that model with the same load get a percentage: OK from 80%, WORN from 60%, REPLACE below. Load and limits can be changed on the page.
+
+Two or more controllers can run at the same time, each with its own log. They are told apart by the factory calibration of their motion sensors, because a page cannot see the Bluetooth address.
+
+**The rubber band.** macOS switches a Bluetooth controller off after 15 minutes without a button press, and vibration alone does not count. With a rubber band that holds L2 partly down, the motors make its value wobble, and that does. On a real V2, two connections without the band ended after exactly 900 s; with it (L2 between 180 and 184 of 255) the controller stayed connected for more than 22 minutes, when the check ended. L2 must not be pressed all the way: there it cannot wobble. Use the band in every run, also for the baseline. The page beeps and asks for a button after 12 minutes without any change, and a run that macOS cut off is INVALID.
+
+**Keep the tab in front and the computer awake.** The page keeps the screen on while it is in front, and it logs from the controller's own reports, so a dark screen alone does no harm. A computer that sleeps does. Reloading the page is fine if it takes less than 5 s. A run is **INVALID**, and is not compared, when:
+
+- there was no report for more than 5 s, or the load was not sent for more than 10 s;
+- the cable was plugged in, or the run was stopped before the end;
+- the motion sensor felt no vibration in more than half of the minutes. A DS4 reads 0.002 to 0.008 g lying still and 0.13 g or more with a motor running; below 0.03 g counts as still;
+- the computer went to sleep just when the run ended.
+
+A run that ends above 20% gets a note: a worn battery can do that, but so can a lost connection. The log has a line per minute, plus every level step, gap and phase, as CSV or JSON.
+
+**Bluetooth output** is report 0x11 with a CRC32, as in the Linux drivers and Chromium.
+Checked on a Mac mini with a real V2 (JDM-055): switched on and off four times, both motors at 128 shook the motion sensor by 0.27 g or more from one report to the next, and by 0.02 g or less when off. That test used the same macOS call as Chrome, but not Chrome itself, and it could not see the light bar. A V2 sends about 88 reports per second there, not 250, so do the stick tests over USB.
 
 ## Protocol
 
@@ -96,6 +124,8 @@ Calibrated on real controllers; the tests compare the numbers with the original 
 
 The board model is decoded the way [dualshock-tools](https://github.com/dualshock-tools/dualshock-tools.github.io) does it (MIT). It shows `clone or unknown board` when the controller gives a short answer.
 
+The battery field is the one the Linux driver reads: 0 to 10, and with the cable in 11 for full and 14 or 15 for a charging error.
+
 Rates assume 250 reports per second. Bluetooth reports are decoded if they arrive, but the numbers are only calibrated for USB.
 
 ## Agent API
@@ -115,9 +145,17 @@ Rates assume 250 reports per second. Bluetooth reports are decoded if they arriv
 | `usage()` | the usage counters of the connected DS5, or `null` |
 | `sessions()` | the saved sessions |
 | `report(id, format)` | `"text"` (default), `"details"`, `"controller"` (what a DS5 told about itself) or `"json"`, as a string. No id means the latest session |
+| `startRundown(controller, { charge, label })` | status. `charge: true` waits for a full battery first. The controller number is only needed when there are more |
+| `stopRundown(id)` | the report |
+| `rundownStatus()` | `controllers`, `rundowns` with `phase`, `prompt` and `level`, `warnings`, `settings` |
+| `rundowns()` | the saved rundowns |
+| `rundownReport(id)`, `exportRundown(id, format)` | the report; the log as `"csv"` or `"json"` |
+| `setCapacity(id, ah)` | the report, with the Ah read from the FNB58 |
+| `setBaseline(id)` | the new baseline of that model |
+| `rundownSettings({ motors, color, ok, worn })` | the settings; without an argument it only reads them |
 | `exportSession(id, format)` | all raw samples as a `"csv"` or `"json"` string, about 1 MB per minute |
 
-`status()` and `currentStep()` answer directly; the others return promises.
+`status()`, `currentStep()`, `rundownStatus()`, `rundowns()` and `rundownReport()` answer directly; the others return promises.
 
 ```js
 await ds4lab.runProtocol("#14")

@@ -7,12 +7,16 @@ const chunksOf = id => IDBKeyRange.bound([id, 0], [id, Infinity]);
 
 export class Store {
   async open() {
-    const r = indexedDB.open('ds4-lab', 1);
-    r.onupgradeneeded = () => {
+    const r = indexedDB.open('ds4-lab', 2);
+    r.onupgradeneeded = e => {
+      if (e.oldVersion < 2) { r.result.createObjectStore('rundowns', { keyPath: 'id', autoIncrement: true }); r.result.createObjectStore('settings', { keyPath: 'key' }); }
+      if (e.oldVersion >= 1) return;
       r.result.createObjectStore('sessions', { keyPath: 'id', autoIncrement: true });
       r.result.createObjectStore('chunks', { keyPath: ['id', 'from'] });
     };
-    this.db = await done(r);
+    const blocked = new Promise((_, no) => { r.onblocked = () => no(new Error('Another tab still has an older version of this page open. Close it, then reload.')); });
+    this.db = await Promise.race([done(r), blocked]);
+    this.db.onversionchange = () => this.db.close();
     return this;
   }
 
@@ -25,6 +29,13 @@ export class Store {
     if (chunk) tx.objectStore('chunks').put({ id: meta.id, from, ...chunk });
     return finished(tx);
   }
+
+  // Battery rundowns: one record each, with its log inside. Without an id it gets one, which is returned.
+  putRundown(rec) { return done(this.db.transaction('rundowns', 'readwrite').objectStore('rundowns').put(rec)); }
+  rundowns() { return done(this.db.transaction('rundowns').objectStore('rundowns').getAll()); }
+  deleteRundown(id) { return done(this.db.transaction('rundowns', 'readwrite').objectStore('rundowns').delete(id)); }
+  async setting(key) { return (await done(this.db.transaction('settings').objectStore('settings').get(key)))?.value; }
+  putSetting(key, value) { return done(this.db.transaction('settings', 'readwrite').objectStore('settings').put({ key, value })); }
 
   list() { return done(this.db.transaction('sessions').objectStore('sessions').getAll()); }
 

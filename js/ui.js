@@ -4,8 +4,8 @@ import { nameOf } from './parser.js';
 import { STEPS } from './steps.js';
 
 export const $ = id => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-const set = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+export const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+export const set = (e, text) => { if (e.textContent !== text) e.textContent = text; };
 
 // ---------- live view ----------
 const reach = { left: new Float32Array(72), right: new Float32Array(72) }; // furthest point per 5 degrees
@@ -93,14 +93,14 @@ export function showGuide(step, outcome) {
 }
 
 // ---------- report ----------
-const COLOR = { PASS: 'good', OK: 'good', BORDERLINE: 'warn', CHECK: 'warn', 'CHECK EDGES': 'warn', 'CHECK 2-FINGER': 'warn', 'NOT SEEN': 'warn', INCOMPLETE: 'dim', INSUFFICIENT: 'dim', 'NOT TESTED': 'dim', 'CALIBRATE THEN RETEST': 'cal', CALIBRATE: 'cal', REPLACE: 'bad', FAIL: 'bad' };
+const COLOR = { PASS: 'good', OK: 'good', BORDERLINE: 'warn', CHECK: 'warn', 'CHECK EDGES': 'warn', 'CHECK 2-FINGER': 'warn', 'NOT SEEN': 'warn', WORN: 'warn', INVALID: 'bad', INCOMPLETE: 'dim', INSUFFICIENT: 'dim', 'NOT TESTED': 'dim', 'CALIBRATE THEN RETEST': 'cal', CALIBRATE: 'cal', REPLACE: 'bad', FAIL: 'bad' };
 // Colours the verdict words; the text content stays exactly the plain report.
-export function showReport(text) {
-  if ($('report').textContent === text) return;
-  $('report').replaceChildren(...text.split('\n').flatMap((line, i) => {
-    const nl = i ? ['\n'] : [], m = /^(\s*[^:|]+: )([A-Z0-9 -]+?)(?= \||$)/.exec(line);
+export function showReport(text) { if ($('report').textContent !== text) $('report').replaceChildren(...coloured(text)); }
+export function coloured(text) {
+  return text.split('\n').flatMap((line, i) => {
+    const nl = i ? ['\n'] : [], m = /^(\s*[^:|]+: (?:\d+% \| )?)([A-Z0-9 -]+?)(?= \||$)/.exec(line);
     return m && COLOR[m[2]] ? [...nl, m[1], el('b', { className: COLOR[m[2]], textContent: m[2] }), line.slice(m[0].length)] : [...nl, line];
-  }));
+  });
 }
 
 export function showController(text) { $('controller').hidden = !text; set($('controller-info'), text); }
